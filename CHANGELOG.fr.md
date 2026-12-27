@@ -18,6 +18,31 @@ chaque saut. Un hôte du périmètre qui redirigeait vers un tiers lui remettait
 hôte du périmètre vers un hôte hors périmètre n'est plus suivi ; entre deux hôtes du périmètre, chacun ne
 reçoit que sa propre session. Les oracles à preuve n'étaient pas touchés : ils contrôlaient déjà le
 périmètre à chaque saut.
+### Ajouté — retest, comparaison de deux comptes, import de trafic et magasin de preuves
+
+- `forge traffic` tire des actions ciblées d'une navigation réelle ; `forge preflight` vérifie les sessions.
+- `forge diff` compare deux comptes et un anonyme ; `forge sessions` relit les sessions dans le navigateur.
+- `forge retest` rejoue les findings d'un ledger existant et rend quatre verdicts.
+- `--evidence` conserve les échanges HTTP d'un finding prouvé ; `forge evidence` les affiche et les vérifie.
+- `--run-rate` plafonne le débit d'un run sans modifier le scope.
+- La clé `required_headers` du scope porte les en-têtes imposés par un programme.
+- Le module `creds.verify` prouve qu'un secret exposé authentifie. La classe `credentials` entre dans la
+  `DEFAULT_CHECKLIST`.
+
+Détail des commandes et codes de sortie : [CLI](docs/CLI.fr.md).
+
+### Modifié — le contrôle des sessions précède un run en mode `auto`
+
+Quand le scope porte des comptes, `run` et `campaign` en `--mode auto` s'arrêtent avec le code `4` si la
+cible ne distingue pas un compte d'un anonyme. `--no-preflight` rétablit le comportement antérieur. Une
+action lue dans un fichier reçoit aussi sa classe et son caractère `exploit` depuis la table des
+techniques : elle peut donc exiger `allow_exploit` là où elle ne le faisait pas.
+
+### Modifié — le rapport client et les sondes d'injection de prompt
+
+Le rapport d'engagement gagne un avis d'audit, des constats numérotés et une partie sur ses limites. Le
+moteur Python et la console rendent la même mise en page. `llm.prompt_injection` passe à huit sondes,
+classées par rendement.
 
 ### Modifié (rupture) — `enterprise` quitte les clés de réglage, le champ `whoami` et le code d'erreur 403
 

@@ -17,6 +17,31 @@ Surface recon follows redirects, and the session cookie and headers were copied 
 host redirecting to a third party therefore handed it the session. A hop from an in-scope host to an
 out-of-scope host is no longer followed; between two in-scope hosts, each host only receives its own
 session. The proof oracles were not affected: they already checked the scope on every hop.
+### Added — retest, two-account comparison, traffic import and evidence store
+
+- `forge traffic` derives targeted actions from real browsing; `forge preflight` checks the sessions.
+- `forge diff` compares two accounts and an anonymous visitor; `forge sessions` reads the sessions again from the browser.
+- `forge retest` replays the findings of an existing ledger and returns four verdicts.
+- `--evidence` keeps the HTTP exchanges of a proven finding; `forge evidence` shows and checks them.
+- `--run-rate` caps the rate of a run without editing the scope.
+- The scope key `required_headers` carries the headers a programme requires.
+- The `creds.verify` module proves that an exposed secret authenticates. The `credentials` class enters the
+  `DEFAULT_CHECKLIST`.
+
+Commands and exit codes in detail: [CLI](docs/CLI.md).
+
+### Changed — the session check comes before a run in `auto` mode
+
+When the scope carries accounts, `run` and `campaign` in `--mode auto` stop with code `4` if the target
+does not tell an account apart from an anonymous visitor. `--no-preflight` restores the previous behaviour.
+An action read from a file also gets its class and its `exploit` nature from the technique table: it may
+therefore require `allow_exploit` where it did not before.
+
+### Changed — the client report and the prompt-injection probes
+
+The engagement report gains an audit opinion, numbered findings and a section on its limits. The Python
+engine and the console render the same layout. `llm.prompt_injection` moves to eight probes, ranked by
+yield.
 
 ### Changed (breaking) — `enterprise` leaves the settings keys, the `whoami` field and the 403 error code
 

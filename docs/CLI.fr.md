@@ -65,6 +65,9 @@ Exécute une **liste d'actions** via la gate ROE.
 | `--memory <M>` | Store mémoire (dedup des findings). |
 | `--memory-mode exact\|jaccard\|embeddings` | Backend de dedup de `--memory`. `exact` (défaut) : clé normalisée cible+catégorie+titre. `jaccard` : dedup floue stdlib (même cible + titre similaire). `embeddings` : dedup sémantique — exige `sentence-transformers` **et** un modèle déjà en cache local ; dégrade vers `jaccard` si indisponible. |
 | `--memory-allow-download` | Autorise la sortie réseau qui télécharge le modèle d'embeddings. Sans ce drapeau, le modèle est chargé **hors-ligne** : absent du cache → repli `jaccard`, aucun egress. |
+| `--run-rate <N>` | Plafond de débit de CE run (req/s), sans modifier le scope. `0` désarme celui du scope ; absent, le scope décide. Portée : les oracles natifs, pas les outils externes. |
+| `--no-preflight` | Ne vérifie pas les sessions avant de tirer (voir `forge preflight`). |
+| `--evidence <F>` | Conserve dans `<F>` les échanges HTTP qui justifient chaque finding prouvé (voir `forge evidence`). Absent, rien n'est capturé. |
 ```bash
 forge run --scope scope.json --actions actions.json \
     --arm --approve demo.fingerprint:app.test --ledger engagements/e1.jsonl --report rapport.md
@@ -93,7 +96,7 @@ autorisé, mettre **son domaine** dans le scope et viser ce domaine.
 
 | Flag | Sens |
 |---|---|
-| `--arm`, `--approve`, `--mode`, `--ledger`, `--report`, `--reason`, `--memory` | comme `run`. |
+| `--arm`, `--approve`, `--mode`, `--ledger`, `--report`, `--reason`, `--memory`, `--run-rate`, `--no-preflight`, `--evidence` | comme `run`. |
 | `--budget <f>` | Budget du planner (borne le travail **non-qualifiant** ; les classes qualifiantes ne sont jamais affamées). |
 | `--exhaustive` | Désactive l'ordonnancement → couverture maximale. |
 | `--modules <k1,k2,…>` | **Restreint** le plan aux kinds listés (sélection UI/console). Vide = plan complet du cerveau. |
@@ -111,6 +114,69 @@ python3 -m forge.cli campaign --scope scope.json --targets targets.json \
     --modules recon.httpx,recon.nmap,web.nuclei --mode auto --arm \
     --console http://127.0.0.1:7100 --campaign op1 \
     --purple runs/op1.jsonl --ledger runs/op1.ledger.jsonl --report runs/op1.md
+```
+
+### `forge traffic --scope <S> --attacker <F> --out-actions <A> [options]`
+Convertit une navigation réelle (fichier HAR ou capture de navigateur) en actions ciblées. **N'émet
+aucune requête.** Le hors-périmètre est écarté ; seules les lectures deviennent des actions, sauf avec
+`--include-writes`, et `DELETE` n'est jamais repris. Avec `--victim` et `--out-scope`, écrit aussi une
+copie du scope portant les deux comptes. Ce fichier contient des sessions : il est écrit en `0600`.
+```bash
+forge traffic --scope scope.json --attacker a.har --victim b.har \
+    --out-actions actions.json --out-scope scope.auth.json
+```
+
+### `forge preflight --scope <S> [--derive-markers] [--write] [--timeout <s>]`
+Vérifie que la cible distingue chaque compte de `scope.auth` d'un anonyme, par des `GET` bornés. Exit `4`
+si une session est sans effet. `run` et `campaign` font ce contrôle en `--mode auto` quand le scope
+porte des comptes, et refusent alors de tirer ; `--no-preflight` le désactive. `--derive-markers
+--write` complète les marqueurs du scope.
+
+Un programme peut imposer un en-tête sur chaque requête : la clé `required_headers` du scope le porte.
+Il part avec toutes les requêtes dans le périmètre, sondes anonymes comprises.
+
+### `forge sessions --scope <S> --tab <COMPTE=ONGLET> … [--refresh-url <U>] [--api <URL>]`
+Relit la session de chaque compte dans son onglet du navigateur d'automatisation, par une API locale,
+puis lance le contrôle ci-dessus. Tout ou rien : au moindre doute, le scope n'est pas modifié.
+
+### `forge diff --scope <S> --url <U> [options]`
+Joue la même requête en propriétaire, en autre compte et en anonyme. `--marker` donne la valeur que
+seule la victime doit voir. Pour une écriture, `--state-url` est obligatoire : le verdict se lit sur
+l'état relu chez la victime, pas sur la réponse. Exige `allow_exploit` dans le scope, et
+`allow_destructive` pour une écriture irréversible.
+
+| code | sens |
+|---|---|
+| `0` | refusé, public ou inchangé |
+| `1` | accès prouvé |
+| `2` | demande refusée |
+| `3` | à lire par un humain, ou test invalide |
+| `4` | session non reconnue |
+
+### `forge retest --scope <S> --prior <L> [options]`
+Rejoue les findings prouvés d'un ledger existant, avec les mêmes modules, sous les mêmes règles
+d'engagement que `run`. `--all` reprend tous les findings, `--plan-only` montre le plan sans tirer,
+`--param KIND.KEY=VALUE` redonne un paramètre que le ledger ne conserve pas, `--json` et `--out`
+rendent les verdicts en JSON. Verdicts : `HOLDS`, `WEAKENED`, `UNVERIFIED`, `GONE`. Un module qui n'a pas
+mesuré donne `UNVERIFIED`, jamais « corrigé ».
+
+| code | sens |
+|---|---|
+| `0` | tout a été mesuré, rien ne tient |
+| `1` | au moins une vulnérabilité tient |
+| `3` | rien ne tient, mais une mesure manque |
+
+```bash
+forge retest --scope scope.json --prior engagements/e1.jsonl --mode auto --arm --out verdicts.json
+```
+
+### `forge evidence --store <F> [--ref <R>] [--verify] [--ledger <L>] [--json]`
+Affiche les échanges conservés par `--evidence`, ou contrôle leur intégrité avec `--verify`. Seul,
+`--verify` voit un lot modifié ; avec `--ledger`, il voit aussi un lot supprimé ou ajouté. Les secrets
+sont masqués avant l'écriture. Exit `0` si tout concorde, `1` sur une incohérence, `2` si le magasin est
+introuvable.
+```bash
+forge evidence --store preuves.jsonl --verify --ledger engagements/e1.jsonl
 ```
 
 ### `forge ledger verify --ledger <L> [--pubkey <HEX>]`
