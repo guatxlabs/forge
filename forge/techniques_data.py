@@ -199,6 +199,15 @@ TECHNIQUES = {t.key: t for t in [
     _k("sqli.probe",          "SQLi", True, depends_on=("recon.js_endpoints",),
        cls="sqli", cwe="CWE-89", mitre="T1190",
        attck_tactic="Initial Access", phase="access", capability="active", proof_required=True),
+    # creds.verify — ARMEMENT d'un credential EXPOSE (BB) : le moteur savait TROUVER
+    # un secret (`recon.secrets`, categorie `recon`, valeur redactee) et ne savait pas en PROUVER
+    # l'usage — aucune classe ne decrivait ce qu'on PROUVE une fois la position acquise.
+    # Preuve par CONJONCTION (anonyme refuse + materiel franchit + materiel ALTERE
+    # refuse), GET/HEAD seuls, 3 requetes au plus. `depends_on=recon.secrets` : on arme ce que la
+    # recon a trouve.
+    _k("creds.verify",        "ExposedCredentials", True, depends_on=("recon.secrets",),
+       cls="credentials", cwe="CWE-798", mitre="T1078",
+       attck_tactic="Initial Access", phase="access", capability="active", proof_required=True),
     # ORACLES CLIENT-SIDE / FLUX DE REQUÊTE à PREUVE MINIMALE (slice clientflow.py) — VÉRIFICATION,
     # pas weaponization : marqueur bénin réfléchi en contexte JS-exécutable (XSS reflected), cible de
     # redirection attaquant-contrôlée ET chaînable (open redirect), action critique sans anti-CSRF ni
@@ -523,6 +532,12 @@ TECHNIQUES = {t.key: t for t in [
     # coverage_gaps() ne pouvait donc jamais signaler "jamais tente" sur elles.
     _t("lfi",            qualifying=True),
     _t("file_upload",    qualifying=True),   # 50 % de marche — classe ajoutee avec son module
+    # `credentials` : un credential EXPOSE dont on a PROUVE qu'il authentifie.
+    # Qualifiante parce que c'est exactement la frontiere entre « information disclosure seule »
+    # (refusee) et « hard-coded credentials » (acceptee). Sans classe DECLAREE, coverage_gaps()
+    # ne pouvait pas dire « on n'a jamais verifie si les secrets trouves sur cette cible
+    # fonctionnent ».
+    _t("credentials",    qualifying=True),
     # AJOUT LOCAL 2026-09-09 — meme defaut, autre classe. « client-side path traversal »
     # rendait ZERO fichier dans tout le toolkit et ZERO module ici, alors que la technique
     # est acceptee en bug bounty (Facebook, GitLab ; whitepaper CSPT2CSRF de Doyensec sur
@@ -633,6 +648,12 @@ DEFAULT_CHECKLIST = [
     # d'agir AU NOM d'un autre utilisateur), mais tant que ce n'est pas mesure sur nos
     # cibles, il reste dans le groupe non chiffre.
     "cspt",
+    # `credentials`. RANG BAS pour la meme raison d'honnetete que `cspt` : aucun taux
+    # d'acceptation n'est mesure pour « hard-coded credentials ». Le placer plus haut lui
+    # inventerait un rendement. Il est INSCRIT ici, et c'est le point : `coverage_gaps()` ne lit
+    # QUE cette liste, donc une cible ou des secrets ont ete trouves mais jamais ARMES est
+    # desormais signalee au lieu de passer pour couverte.
+    "credentials",
     "parser_diff",
     "ato",
     "rce",

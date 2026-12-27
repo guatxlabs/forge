@@ -41,7 +41,7 @@ Version documentée : **0.0.1**. Cette page est le sommaire. Chaque lien pointe 
 - **[Concepts](CONCEPTS.fr.md)** — ROE/scope-guard, ledger tamper-evident, oracles à preuve
   (*tested-unless-proven*), catalogue de modules + techniques (mapping ATT&CK), boucle purple,
   chaînage, découverte backée par évasion.
-- **[Catalogue de modules](MODULES.fr.md)** — 43 des 88 modules du registre y sont décrits (MESURÉ le 2026-11-24 : `python3 -m forge.cli modules --json`) : `kind`, capacité (exploit/destructif),
+- **[Catalogue de modules](MODULES.fr.md)** — 44 des 89 modules du registre y sont décrits (MESURÉ le 2026-12-28 : `python3 -m forge.cli modules --json`) : `kind`, capacité (exploit/destructif),
   technique ATT&CK, description, dépendance.
 - **[Ajouter votre propre outil (depuis l'UI)](TOOLS.fr.md)** — déclarer un outil CLI gouverné (ToolSpec
   déclaratif : binaire + argv no-shell + allowlist + params) sans éditer de fichier ni recompiler.

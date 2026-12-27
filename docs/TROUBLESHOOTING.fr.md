@@ -176,8 +176,8 @@ Pas encore : **stateful single-replica** (SQLite + ledger sur PVC RWO). Profil i
 mono-opérateur / petit MSSP. Voir [`DEPLOYMENT.md`](DEPLOYMENT.fr.md) § Contrainte d'archi.
 
 **Combien de modules et quelles techniques ?**
-88 modules au registre (MESURÉ le 2026-11-24 : `python3 -m forge.cli modules --json`) (recon, oracles à preuve, évasion, connecteurs), chacun taggé MITRE ATT&CK.
-Table partielle : [MODULES.md](MODULES.fr.md) (un EXTRAIT écrit à la main : 43 des 88 ; la liste complète est la sortie de `python3 -m forge.cli modules --json`).
+89 modules au registre (MESURÉ le 2026-12-28 : `python3 -m forge.cli modules --json`) (recon, oracles à preuve, évasion, connecteurs), chacun taggé MITRE ATT&CK.
+Table partielle : [MODULES.md](MODULES.fr.md) (un EXTRAIT écrit à la main : 44 des 89 ; la liste complète est la sortie de `python3 -m forge.cli modules --json`).
 
 **Comment sauvegarder / migrer sans perdre l'audit ?**
 Les trois artefacts couplés (DB + ledger + clé `.ed25519`) voyagent ensemble. Sauvegarde toujours

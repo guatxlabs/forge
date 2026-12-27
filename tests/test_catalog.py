@@ -162,6 +162,17 @@ class TestBackwardCompatViewsUnchanged(unittest.TestCase):
             self.assertNotIn(k, techniques.mitre_by_kind(), f"{k} pollue mitre_by_kind")
 
     def test_planner_and_purple_constants_match_snapshots(self):
+        # `credentials` entre dans QUALIFYING **et** dans DEFAULT_CHECKLIST, et les
+        # deux snapshots sont mis a jour DELIBEREMENT (ce test est une epingle : la toucher doit
+        # etre un acte motive, jamais un `--snapshot-update` reflexe).
+        #
+        # POURQUOI. `recon.secrets` TROUVAIT un secret et le REDACTAIT ; rien ne prouvait qu'il
+        # FONCTIONNE. C'est la frontiere exacte entre « information disclosure seule » (refusee
+        # par les programmes) et « hard-coded credentials » (acceptee).
+        # Sans classe declaree ici, `coverage_gaps()` (planner.py, qui ne lit QUE DEFAULT_CHECKLIST)
+        # ne pouvait pas signaler « des secrets ont ete trouves sur cette cible et jamais armes » :
+        # la cible passait pour couverte. Rang BAS dans la checklist, par honnetete : aucun
+        # taux d'acceptation n'est mesure pour cette classe, contrairement aux huit qui la precedent.
         planner_snap = _snap("planner_const.json")
         self.assertEqual(sorted(planner.QUALIFYING), planner_snap["QUALIFYING"])
         self.assertEqual(planner.DEFAULT_CHECKLIST, planner_snap["DEFAULT_CHECKLIST"])

@@ -169,7 +169,7 @@ The other files **derive** their views (the planner its `QUALIFYING` set, the br
 no more copies that could drift.
 
 Each module carries a **MITRE ATT&CK identifier** (the badge in the console and the purple
-join key). The shipped catalogue counts **88 modules** (MEASURED on 2026-11-24: `python3 -m forge.cli modules --json`) covering:
+join key). The shipped catalogue counts **89 modules** (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`) covering:
 
 - **Passive recon**: `recon.subdomains` (crt.sh), `recon.dns`, `recon.urls` (Wayback), `recon.tech`,
   `recon.waf`, `recon.js_endpoints`.

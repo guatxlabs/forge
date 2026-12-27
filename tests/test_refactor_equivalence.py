@@ -82,6 +82,13 @@ EXPECTED_KINDS = {
     # NOUVEAU MODULE 2026-09-04 — oracle FILE UPLOAD a preuve benigne (CWE-434). Comble la
     # seule classe a haut rendement (50 % de marche) qui n'avait aucun module dans le moteur.
     "upload.unrestricted",
+    # NOUVEAU MODULE — oracle d'ARMEMENT d'un credential EXPOSE (CWE-798). Comble un trou de
+    # NATURE, pas de classe : `recon.secrets` TROUVE un secret et le REDACTE, et AUCUN module ne
+    # prouvait qu'il FONCTIONNE. C'est la frontiere exacte entre « information disclosure seule »
+    # (refusee) et « hard-coded credentials » (acceptee). Preuve par CONJONCTION : l'anonyme est
+    # refuse, le materiel franchit, un materiel ALTERE est refuse — aucune des trois ne suffit.
+    # GET/HEAD seuls, 3 requetes au plus, valeur jamais journalisee.
+    "creds.verify",
     # 2026-09-09 : module de SURFACE (lecture du JS de meme origine) qui porte la classe
     # "cspt". Categorie recon, proof_required=False — il LIT, il ne prouve rien ; la
     # preuve reste l'affaire d'un oracle, encore a construire pour cette classe.
@@ -230,13 +237,19 @@ EXPECTED_QUALIFYING = {
     "parser_diff",
     # 6e passe : qualifiante, mais ABSENTE de la checklist (1 cible sur 72 a de l'IA).
     "llm",
+    # 7e passe : "credentials" arrive AVEC son module (creds.verify). Le defaut comble ici n'est
+    # PAS une classe oubliee — c'est un maillon oublie. Les 22 classes decrivaient ce qu'on
+    # CHERCHE ; aucune ne decrivait ce qu'on PROUVE une fois la position acquise.
+    # Qualifiante (donc protegee par le plancher anti-famine) ET inscrite dans la checklist, pour
+    # que coverage_gaps() puisse dire « des secrets trouves ici n'ont jamais ete armes ».
+    "credentials",
 }
 # ORDRE = taux d'acceptation MESURÉ, décroissant (cf. techniques_data.DEFAULT_CHECKLIST).
 # Les entrées à partir de "cspt" n'ont PAS de taux mesuré : elles sont rangées sous les huit
 # classes chiffrées, délibérément. Leur donner un rang plus haut reviendrait à leur inventer un
 # rendement — l'inverse exact de ce que cet ordre est censé encoder.
 EXPECTED_CHECKLIST = ["lfi", "xss", "access_control", "business_logic", "file_upload",
-                      "sqli", "ssrf", "auth", "cspt", "parser_diff", "ato", "rce"]
+                      "sqli", "ssrf", "auth", "cspt", "credentials", "parser_diff", "ato", "rce"]
 
 
 class TestModuleKindSetUnchanged(unittest.TestCase):

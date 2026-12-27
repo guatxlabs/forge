@@ -81,5 +81,5 @@ these frameworks already impose.
 
 ---
 *Evidence base (MEASURED on 2026-11-24): 69 native kinds (`git grep -E '^\s*@register\(' forge/modules`) and 19 ToolSpecs
-(`CATALOG_SPECS` in `toolcatalog.py`), i.e. the 88 modules of the registry,
+(`CATALOG_SPECS` in `toolcatalog.py`), i.e. the 89 modules of the registry,
 2 connectors, `techniques_data.py` taxonomy (38 CWE-mapped kinds).*

@@ -81,5 +81,5 @@ que ces cadres imposent déjà.
 
 ---
 *Base de preuve (MESURÉE le 2026-11-24) : 69 kinds natifs (`git grep -E '^\s*@register\(' forge/modules`) et 19 ToolSpec
-(`CATALOG_SPECS` dans `toolcatalog.py`), soit les 88 modules du registre,
+(`CATALOG_SPECS` dans `toolcatalog.py`), soit les 89 modules du registre,
 2 connecteurs, taxonomie `techniques_data.py` (38 kinds CWE-mappés).*

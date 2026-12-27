@@ -15,7 +15,7 @@
 
 <img src="docs/media/console-demo.gif" alt="Forge console — overview, module catalog, ATT&CK-mapped findings, governed campaign launch" width="860">
 
-<sub>Forge console — dashboard · module catalog (the **exploit/destructive** ones are gated by the ROE) · **ATT&CK**-mapped findings · **governed launch** (out-of-scope = hard VETO, every shot in the **ledger**). The registry holds **88 modules** — a count MEASURED by `python3 -m forge.cli modules --json`, not read off this screenshot.</sub>
+<sub>Forge console — dashboard · module catalog (the **exploit/destructive** ones are gated by the ROE) · **ATT&CK**-mapped findings · **governed launch** (out-of-scope = hard VETO, every shot in the **ledger**). The registry holds **89 modules** — a count MEASURED by `python3 -m forge.cli modules --json`, not read off this screenshot.</sub>
 
 </div>
 
@@ -211,8 +211,8 @@ no over-classification without evidence of exploitability). `forge doctor` shows
 
 ## Status
 
-Pre-1.0, **[AGPL-3.0-or-later](LICENSE)**, 100 % open source. **88 modules** (MEASURED count:
-`python3 -m forge.cli modules --json` → 88 entries, 13 `exploit`, 42 `bug_bounty_eligible`); suites
+Pre-1.0, **[AGPL-3.0-or-later](LICENSE)**, 100 % open source. **89 modules** (MEASURED count:
+`python3 -m forge.cli modules --json` → 89 entries, 14 `exploit`, 43 `bug_bounty_eligible`); suites
 green **offline** — **2949** Python tests (`Ran 2949 tests` / `OK (skipped=5)`, each skip naming the optional tool or corpus
 it lacks) and **571** Rust
 console tests (`cargo test`, default features), MEASURED on 2026-11-24.

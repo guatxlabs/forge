@@ -100,7 +100,7 @@ Where Forge **WINS** and where it **LOSES**. Selling the truth builds a CISO buy
 | | | | | | |
 | **Raw offensive capability** | 🔴 **low — drives, does not provide** | 🟢 huge | 🟢 elite (C2/post-ex) | 🟡 OSINT | ⚪ |
 | **Maturity / track record** | 🔴 **v0.0.1** | 🟢 20+ years | 🟢 red-team standard | 🟢 | 🟢 |
-| **Ecosystem / modules / community** | 🟡 **88 modules** (2026-11-24) | 🟢 2000+ | 🟢 | 🟢 | 🟢 |
+| **Ecosystem / modules / community** | 🟡 **89 modules** (2026-12-28) | 🟢 2000+ | 🟢 | 🟢 | 🟢 |
 | **Post-exploitation / C2 / pivot** | 🔴 **none (outside the charter)** | 🟢 | 🟢 | ⚪ | ⚪ |
 
 **Reading**: Forge is **complementary**, not substitutable. It does NOT try to beat MSF on

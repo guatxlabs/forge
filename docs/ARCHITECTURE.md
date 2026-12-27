@@ -93,9 +93,9 @@ class Module:
 tools** — the engine does not own them. Discipline (inherited from the Plume collectors): OFF by
 default, **auto-neutralisation** if the underlying tool is absent, **zero side effect in dry-run**.
 
-The **88 shipped modules** (MEASURED on 2026-11-24: `python3 -m forge.cli modules --json`) cover passive/active recon, evidence-backed oracles (IDOR, SSRF, auth/ATO, CORS,
+The **89 shipped modules** (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`) cover passive/active recon, evidence-backed oracles (IDOR, SSRF, auth/ATO, CORS,
 SSTI, path-traversal, SQLi, XSS, open-redirect, CSRF, JWT, GraphQL), browser-automation evasion, and
-connectors (MSF, Burp). A partial table (an EXTRACT: 43 of the 88) is in
+connectors (MSF, Burp). A partial table (an EXTRACT: 44 of the 89) is in
 **[MODULES.md](MODULES.md)**, the complete list is the output of `python3 -m forge.cli modules --json`; their "evidence-backed" logic in [Concepts §3](CONCEPTS.md#3-evidence-backed-oracles).
 
 ### 2.4 The detection collectors (`forge/collectors/`)
