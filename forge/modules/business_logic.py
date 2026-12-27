@@ -10,7 +10,7 @@ est donc un SCAFFOLD explicitement SEMI-AUTOMATISÉ :
     injecte une valeur trafiquée (quantité négative / prix client / coupon dupliqué) et cherche le
     marqueur d'anomalie dans la réponse. PREUVE concrète -> `vulnerable`. Marqueur absent -> `tested`.
   - MANUEL (jugement humain requis) : sans sonde sûre configurée, le check n'invente RIEN — il émet un
-    finding `status='tested'` avec une NOTE « manual review » décrivant précisément quoi vérifier à la
+    finding `status='skipped'` avec une NOTE « manual review » décrivant précisément quoi vérifier à la
     main. Anti-lacune silencieuse : chaque classe de check demandée produit un finding traçable.
 
 Checks scaffoldés (params.checks, défaut = les trois) :
@@ -67,7 +67,7 @@ class BusinessLogicScan(ScopeGuardedOracle):
            "idempotence des remises) et journaliser les anomalies (CWE-840).")
     description = ("Scaffold SEMI-AUTOMATISÉ de logique métier (pentest-only) : quantité négative / "
                    "price-tamper / coupon-stack. Automatisé via une sonde DEVIS non destructive + "
-                   "anomaly_marker ; sinon note 'manual review' (status=tested). CWE-840.")
+                   "anomaly_marker ; sinon note 'manual review' (status=skipped). CWE-840.")
 
     def _check_cfg(self, action, name):
         """Config de sonde d'un check : params.probes[name] = {probe_url, param, tamper_value,
@@ -77,13 +77,20 @@ class BusinessLogicScan(ScopeGuardedOracle):
         return cfg if isinstance(cfg, dict) else None
 
     def _manual(self, action, name, why):
-        """Finding `status='tested'` de REVUE MANUELLE (jugement humain) — anti-lacune silencieuse."""
+        """Finding `status='skipped'` de REVUE MANUELLE (jugement humain) — anti-lacune silencieuse.
+
+        ⚠️ LE STATUT ÉTAIT `tested`. Or le vocabulaire du moteur est fixé : « `skipped` = pas vérifié,
+        `tested` = vérifié, rien trouvé » (`Oracle.degraded`). Ce finding dit littéralement « jugement
+        humain requis, À VÉRIFIER À LA MAIN » : rien n'a été vérifié, et l'annoncer `tested` affirmait
+        l'inverse. Même défaut de classe que celui réparé dans `Oracle.skip` et `Module.tool_failed`.
+        Conséquence concrète : `forge retest` lisait ce finding comme une MESURE et pouvait conclure
+        « corrigé » sur une logique métier que personne n'avait regardée."""
         label, guidance = _CHECKS.get(name, (name, "revue manuelle du flux métier concerné."))
         return self.finding(
             target=action.target,
             title=f"Logique métier — {label} : REVUE MANUELLE (manual review) requise (semi-automatisé)",
             severity="INFO", category=self.cwe, cwe=self.cwe, mitre=self.mitre,
-            fix=self.fix, status="tested", tool=self.tool,
+            fix=self.fix, status="skipped", tool=self.tool,
             evidence=(f"check={name} : {why}. Jugement humain requis — À VÉRIFIER À LA MAIN : {guidance} "
                       f"Ce module n'émet AUCUNE requête destructive ; fournir params.probes['{name}'] "
                       f"(probe_url DE DEVIS non destructif + param + tamper_value + anomaly_marker) pour "
@@ -132,7 +139,7 @@ class BusinessLogicScan(ScopeGuardedOracle):
         auto = [c for c in checks if self._check_cfg(action, c)]
         return (f"# scaffold SEMI-AUTOMATISÉ logique métier sur {action.target} : checks={checks} ; "
                 f"automatisés (sonde devis + anomaly_marker)={auto or 'aucun'} ; les autres -> note "
-                f"'manual review' (status=tested) ; aucune requête destructive émise")
+                f"'manual review' (status=skipped) ; aucune requête destructive émise")
 
     def fire(self, action):
         # (1) SCOPE-GUARD fail-closed sur la cible — hors périmètre -> skipped, AUCUN réseau.

@@ -723,11 +723,20 @@ class TestBusinessLogicScan(unittest.TestCase):
             restore()
 
     def test_manual_review_when_no_probe(self):
-        # sans sonde configurée : chaque check -> note MANUAL REVIEW (status=tested), aucun I/O.
+        # Sans sonde configurée : chaque check -> note MANUAL REVIEW, aucun I/O.
+        #
+        # ⚠️ LE STATUT ATTENDU EST `skipped`, PAS `tested` (corrigé 2026-11-28). Ce test épinglait
+        # `tested` en recopiant l'implémentation, sans jamais le justifier — alors que le vocabulaire
+        # du moteur est fixé : « `skipped` = pas vérifié, `tested` = vérifié, rien trouvé »
+        # (`Oracle.degraded`). Un finding qui dit « jugement humain requis, À VÉRIFIER À LA MAIN »
+        # n'a RIEN vérifié. Même défaut de classe que celui réparé dans `Oracle.skip` (1 750 findings
+        # d'une campagne réelle) et dans `Module.tool_failed`. Conséquence mesurée : `forge retest`
+        # comptait ces notes comme une MESURE et pouvait conclure « corrigé » sur une logique métier
+        # que personne n'avait regardée.
         f = self._fire(_boom, {"in_scope": ["app.test"], "checks": ["negative_quantity", "price_tamper"]})
         self.assertEqual(len(f), 2)
         for fd in f:
-            self.assertEqual(fd.status, "tested")
+            self.assertEqual(fd.status, "skipped", "« revue manuelle requise » n'est pas une vérification")
             self.assertIn("REVUE MANUELLE", fd.title)
             self.assertIn("manual review", fd.title.lower())
 

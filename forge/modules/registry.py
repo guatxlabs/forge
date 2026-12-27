@@ -73,11 +73,22 @@ class Module:
 
         Évite le bug « sortie d'erreur enregistrée comme un vrai finding » : un outil qui plante
         (rc!=0, timeout 124, indisponible 127) ne doit pas produire un résultat trompeur, mais un
-        finding INFO clairement étiqueté échec (visible dans le rapport anti-masquage)."""
+        finding INFO clairement étiqueté échec (visible dans le rapport anti-masquage).
+
+        ⚠️ LE STATUT ÉTAIT `tested`, ET C'ÉTAIT LE DERNIER RÉSIDU D'UN DÉFAUT DÉJÀ RÉPARÉ AILLEURS
+        DANS CE DÉPÔT. Le vocabulaire est fixé par `Oracle.degraded` : « `skipped` = pas vérifié,
+        `tested` = vérifié, rien trouvé ». Un outil ABSENT (rc=127) ou en TIMEOUT (124) n'a rien
+        vérifié ; l'annoncer `tested` affirme « j'ai regardé, il n'y a rien » — exactement
+        l'affirmation plus large que ce qu'elle recouvre, que `Oracle.skip` documente comme « le mode
+        d'échec le plus cher du projet » (un rapport propre et vide se lit « cible saine »).
+
+        Le titre disait déjà « échec » ; seul le statut mentait, et c'est lui que les consommateurs
+        lisent. `skipped` le fait remonter en section « Couverture NON vérifiée » du rapport, et
+        permet à `forge retest` de ne PAS conclure « corrigé » sur un outil qui n'a pas tourné."""
         if rc == 0:
             return None
         reason = {127: "outil indisponible", 124: "timeout"}.get(rc, f"échec (rc={rc})")
         return self.finding(
             target=action.target, title=f"{tool} — {reason}", severity="INFO",
-            category=category, status="tested", tool=tool,
+            category=category, status="skipped", tool=tool,
             evidence=((err or out).strip()[:500] or reason))
