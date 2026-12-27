@@ -15,7 +15,7 @@ gouvernance sont décrits dans [Architecture §2.3](ARCHITECTURE.fr.md#23-le-reg
 >
 > ⚠️ **Cette table est un EXTRAIT, pas le catalogue complet.** Mesuré sur cet arbre
 > (`python3 -m forge.cli modules --json | python3 -c "import json,sys;print(len(json.load(sys.stdin)))"`) :
-> le registre compte **88 modules**, dont **43 sont décrits ci-dessous** — les 45 autres existent et sont
+> le registre compte **89 modules**, dont **44 sont décrits ci-dessous** — les 45 autres existent et sont
 > tirables, mais n'ont pas encore leur ligne ici. Aucun module listé ci-dessous n'est absent du registre
 > (vérifié : 0 entrée fantôme). En cas de doute, croyez la commande, pas la page.
 
@@ -38,7 +38,7 @@ gouvernance sont décrits dans [Architecture §2.3](ARCHITECTURE.fr.md#23-le-reg
 - **dépendance** — outil/service attendu (`stdlib` = toujours disponible, pur Python ; sinon
   auto-neutralisé si absent).
 
-## 43 des 88 modules du registre
+## 44 des 89 modules du registre
 
 | kind | exploit | destructif | ATT&CK | dépendance | description |
 |---|:---:|:---:|---|---|---|
@@ -47,6 +47,7 @@ gouvernance sont décrits dans [Architecture §2.3](ARCHITECTURE.fr.md#23-le-reg
 | `burp.scan` | — | — | T1595.002 | REST API Burp | Pilote la REST API de Burp Suite : scan actif (authentifié via la session gouvernée, scope-locké), sonde l'état, rapatrie les issues → Finding(s). |
 | `business_logic.invariants` | — | — | T1190 | stdlib | DERIVE les invariants arithmetiques d'un objet metier (negatifs, bornes entre champs, sommes, valeurs hors grille) puis tente de les violer avec des valeurs que le serveur DOIT rejeter. Complete `business_logic.scan`, dont les trois verifications de commerce en ligne, redigees en texte libre, ne pouvaient rien tester d'elles-memes et ne decrivaient qu'un seul metier. |
 | `cors.credentials` | oui | — | T1539 | stdlib | Oracle CORS-credentials à PREUVE : ACAO reflète l'origine attaquante (pas `*`) ET ACAC=true sur un endpoint authentifié. Sinon tested. CWE-942. |
+| `creds.verify` | oui | — | T1078 | stdlib | Oracle à PREUVE : un secret exposé authentifie-t-il ? L'anonyme est refusé, le secret passe, le même secret altéré est refusé. GET/HEAD seuls, valeur jamais journalisée. Sinon tested. CWE-798. |
 | `cspt.redirect` | oui | — | T1190 | stdlib | PROUVE un Client-Side Path Traversal par DIFFERENTIEL DE PROFONDEUR : le meme canari est envoye avec et sans `../`, et l'on compare les chemins REELLEMENT emis par le navigateur. Preuve = le chemin de la sonde traversal porte strictement moins de segments — la normalisation a bien eu lieu et la requete authentifiee est partie ailleurs. |
 | `csrf.state_change` | — | — | T1204 | stdlib | Oracle CSRF à PREUVE CIBLÉE (non destructif) : `vulnerable` UNIQUEMENT pour une action CRITIQUE sans anti-CSRF ET SameSite confirmé absent. Détection seule. CWE-352. |
 | `demo.fingerprint` | — | — | T1595 | aucune | Module de démonstration — illustre le pipeline (plan→ROE→dry/fire→finding→ledger) sans aucun I/O réseau. |

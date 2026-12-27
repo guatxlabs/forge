@@ -15,7 +15,7 @@ model are described in [Architecture §2.3](ARCHITECTURE.md#23-the-module-regist
 >
 > ⚠️ **This table is an EXTRACT, not the complete catalog.** Measured on this tree
 > (`python3 -m forge.cli modules --json | python3 -c "import json,sys;print(len(json.load(sys.stdin)))"`):
-> the registry counts **88 modules**, of which **43 are described below** — the other 45 exist and can be
+> the registry counts **89 modules**, of which **44 are described below** — the other 45 exist and can be
 > fired, but do not have their row here yet. No module listed below is absent from the registry
 > (verified: 0 phantom entries). When in doubt, trust the command, not the page.
 
@@ -38,7 +38,7 @@ model are described in [Architecture §2.3](ARCHITECTURE.md#23-the-module-regist
 - **dependency** — expected tool/service (`stdlib` = always available, pure Python; otherwise
   auto-neutralised if absent).
 
-## 43 of the 88 modules in the registry
+## 44 of the 89 modules in the registry
 
 | kind | exploit | destructive | ATT&CK | dependency | description |
 |---|:---:|:---:|---|---|---|
@@ -47,6 +47,7 @@ model are described in [Architecture §2.3](ARCHITECTURE.md#23-the-module-regist
 | `burp.scan` | — | — | T1595.002 | Burp REST API | Drives the Burp Suite REST API: active scan (authenticated through the governed session, scope-locked), probes the state, brings back the issues → Finding(s). |
 | `business_logic.invariants` | — | — | T1190 | stdlib | DERIVES the arithmetic invariants of a business object (negatives, bounds between fields, sums, off-grid values) then tries to violate them with values the server MUST reject. Complements `business_logic.scan`, whose three e-commerce checks, written in free text, could not test anything by themselves and described only a single business. |
 | `cors.credentials` | yes | — | T1539 | stdlib | CORS-credentials oracle with PROOF: ACAO reflects the attacker origin (not `*`) AND ACAC=true on an authenticated endpoint. Otherwise tested. CWE-942. |
+| `creds.verify` | yes | — | T1078 | stdlib | PROOF oracle: does an exposed secret authenticate? The anonymous probe is refused, the secret passes, the same secret altered is refused. GET/HEAD only, value never logged. Otherwise tested. CWE-798. |
 | `cspt.redirect` | yes | — | T1190 | stdlib | PROVES a Client-Side Path Traversal by DEPTH DIFFERENTIAL: the same canary is sent with and without `../`, and the paths ACTUALLY emitted by the browser are compared. Proof = the path of the traversal probe carries strictly fewer segments — normalisation did take place and the authenticated request went elsewhere. |
 | `csrf.state_change` | — | — | T1204 | stdlib | CSRF oracle with TARGETED PROOF (non-destructive): `vulnerable` ONLY for a CRITICAL action without anti-CSRF AND SameSite confirmed absent. Detection only. CWE-352. |
 | `demo.fingerprint` | — | — | T1595 | none | Demonstration module — illustrates the pipeline (plan→ROE→dry/fire→finding→ledger) without any network I/O. |

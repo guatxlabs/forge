@@ -93,9 +93,9 @@ class Module:
 orchestrés — l'engine ne les possède pas. Discipline (héritée des collecteurs Plume) : OFF par
 défaut, **auto-neutralisation** si l'outil sous-jacent est absent, **zéro effet de bord en dry-run**.
 
-Les **88 modules livrés** (MESURÉ le 2026-11-24 : `python3 -m forge.cli modules --json`) couvrent recon passif/actif, oracles à preuve (IDOR, SSRF, auth/ATO, CORS,
+Les **89 modules livrés** (MESURÉ le 2026-12-28 : `python3 -m forge.cli modules --json`) couvrent recon passif/actif, oracles à preuve (IDOR, SSRF, auth/ATO, CORS,
 SSTI, path-traversal, SQLi, XSS, open-redirect, CSRF, JWT, GraphQL), évasion browser-automation, et
-connecteurs (MSF, Burp). Une table partielle (un EXTRAIT : 43 des 88) est dans
+connecteurs (MSF, Burp). Une table partielle (un EXTRAIT : 44 des 89) est dans
 **[MODULES.md](MODULES.fr.md)**, la liste complète est la sortie de `python3 -m forge.cli modules --json` ; leur logique « à preuve » dans [Concepts §3](CONCEPTS.fr.md#3-oracles-à-preuve).
 
 ### 2.4 Les collecteurs de détection (`forge/collectors/`)

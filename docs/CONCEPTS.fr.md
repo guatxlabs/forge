@@ -169,7 +169,7 @@ Les autres fichiers **dérivent** leurs vues (le planner son ensemble `QUALIFYIN
 plus aucune recopie qui dériverait.
 
 Chaque module porte un **identifiant MITRE ATT&CK** (le badge dans la console et la clé de jointure
-purple). Le catalogue livré compte **88 modules** (MESURÉ le 2026-11-24 : `python3 -m forge.cli modules --json`) couvrant :
+purple). Le catalogue livré compte **89 modules** (MESURÉ le 2026-12-28 : `python3 -m forge.cli modules --json`) couvrant :
 
 - **Recon passif** : `recon.subdomains` (crt.sh), `recon.dns`, `recon.urls` (Wayback), `recon.tech`,
   `recon.waf`, `recon.js_endpoints`.

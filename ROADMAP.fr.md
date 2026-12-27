@@ -9,8 +9,8 @@
 > Documentation : [`docs/README.md`](docs/README.fr.md) — installation, déploiement, référence CLI/API,
 > modèle de sécurité.
 >
-> **Mesuré** : **88 modules** (`python3 -m forge.cli modules --json` → 88 entrées, 13 `exploit`,
-> 42 `bug_bounty_eligible`) ; suites vertes **hors réseau** — **2949** tests Python
+> **Mesuré** : **89 modules** (`python3 -m forge.cli modules --json` → 89 entrées, 14 `exploit`,
+> 43 `bug_bounty_eligible`) ; suites vertes **hors réseau** — **2949** tests Python
 > (`Ran 2949 tests` / `OK (skipped=5)`, chaque saut nommant l'outil ou le corpus optionnel qui manque) et **571** tests Rust console (`cargo test`, features par défaut),
 > MESURÉ le 2026-11-24.
 
