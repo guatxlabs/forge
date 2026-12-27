@@ -297,6 +297,16 @@ def build_parser():
     engage.add_argument("--mode", choices=["propose", "auto"], default="propose")
     engage.add_argument("--ledger"); engage.add_argument("--report")
     engage.add_argument("--reason"); engage.add_argument("--memory")
+    # PLAFOND DE DÉBIT DU RUN, armable EN LIGNE DE COMMANDE. Le mécanisme (deux étages chaînés +
+    # back-off 429/503) existait déjà dans `forge/throttle.py` ; il ne s'armait QUE par `scope.run_rate`,
+    # donc en éditant un fichier — pour une valeur qui dépend de la cible du jour, pas du périmètre.
+    # Cf. `_apply_run_rate` pour la portée exacte (oracles natifs ; les sous-process gardent le leur).
+    engage.add_argument("--run-rate", dest="run_rate", metavar="REQ_PAR_S",
+                        help="plafond de débit du RUN (req/s) pour CE run, partagé par toutes les "
+                             "actions et tous les workers — sans éditer scope.json. 0 = DÉSARME un "
+                             "plafond que le scope avait armé. Absent = le scope décide (défaut : aucun "
+                             "plafond). Portée : les oracles natifs ; pour brider aussi les outils "
+                             "externes, utiliser scope.rate_explicit")
     # Backend de dedup du store mémoire. `exact` (défaut) = comportement HISTORIQUE, inchangé. Les
     # autres backends existaient (`memory.make_memory`) mais n'avaient AUCUN appelant de production :
     # le moteur recevait toujours un `Memory` exact. Ces deux drapeaux les rendent atteignables sans
