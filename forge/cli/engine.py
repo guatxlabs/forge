@@ -106,6 +106,65 @@ def _register_toolspecs(args):
             raise SystemExit(f"forge : --toolspec invalide -> {e}")
 
 
+#: PLANCHER du plafond de débit de run (req/s). En dessous, l'attente entre deux requêtes dépasse
+#: 1/MIN_RUN_RATE secondes et le run cesse d'avancer : `--run-rate 1e-9` repoussait la 2e requête de
+#: ~32 ans dans un sommeil non interruptible. Un frein qui immobilise n'est pas un frein.
+MIN_RUN_RATE = 0.01
+
+
+def _apply_run_rate(args, scope, say=None):
+    """`--run-rate N` : arme (ou DÉSARME) le PLAFOND DE DÉBIT DU RUN pour CE run, sans toucher au scope.
+
+    POURQUOI UN DRAPEAU. Le mécanisme existait déjà et il est complet — deux étages chaînés
+    (`forge/throttle.py` : seau d'ACTION + `RunCap` de RUN), back-off 429/503 borné honorant
+    `Retry-After`, et un marqueur « rate-limited » remonté quand le blocage persiste. Ce qui manquait
+    n'était pas le frein : c'était la PÉDALE. Le plafond ne s'armait que par `scope.run_rate` ou
+    `rate_explicit`, donc en ÉDITANT un fichier de scope — à l'engagement près, pour une valeur qui
+    dépend de la cible du jour et non du périmètre. Un frein qu'il faut éditer pour serrer est un frein
+    qu'on ne serre pas : deux cibles ont cessé de répondre pendant une session pendant qu'il dormait
+    à `0`, sa valeur par défaut.
+
+    PORTÉE, et elle est étroite À DESSEIN : ce plafond ne borne que le chokepoint HTTP des oracles
+    natifs (`Oracle._http`). Les sous-process (nuclei, naabu, feroxbuster) gardent LEUR débit — c'est
+    la raison documentée pour laquelle aucun plafond n'est armé par défaut (`rate: 5` imposé à naabu le
+    fait passer de 1,1 min à 3,6 h : un frein d'office effondrerait la couverture). Pour brider AUSSI
+    les outils, le levier reste `scope.rate_explicit`, qui dérive leurs propres drapeaux.
+
+    `--run-rate 0` DÉSARME explicitement un plafond que le scope avait armé (même sémantique que
+    `run_rate: 0` dans le scope, qui prime sur `rate_explicit`). Sans le drapeau, RIEN ne change :
+    le scope décide, exactement comme avant."""
+    raw = getattr(args, "run_rate", None)
+    if raw is None:
+        return scope                       # aucun override : le scope décide (comportement inchangé)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        raise SystemExit(f"forge : --run-rate invalide '{raw}' — attendu un nombre de req/s (0 = désarmer)")
+    # VALEURS LIMITES, fail-closed (défauts trouvés en vérification adverse). Chacune mentait d'une
+    # façon différente, et toujours en annonçant l'inverse de ce qui se passait :
+    #   · `nan`  -> `scope.run_rate = nan`, `RunCap` non armé, et le message disait « DÉSARMÉ » : un
+    #              plafond posé par le scope était donc levé EN SILENCE par une faute de frappe ;
+    #   · `inf`  -> annoncé « armé à inf req/s » alors que `min_interval` valait 0.0 : aucune limite ;
+    #   · `1e-9` -> 2e requête repoussée de ~32 ans, dans un sommeil non interruptible.
+    # Un frein doit refuser ce qu'il ne peut pas tenir plutôt que mentir sur son état.
+    if val != val or val in (float("inf"), float("-inf")):
+        raise SystemExit(f"forge : --run-rate invalide '{raw}' — nan/inf ne sont pas un débit "
+                         f"(0 = désarmer le plafond)")
+    if val < 0:
+        raise SystemExit(f"forge : --run-rate invalide '{raw}' — un débit négatif n'a pas de sens "
+                         f"(0 = désarmer le plafond)")
+    if 0 < val < MIN_RUN_RATE:
+        raise SystemExit(f"forge : --run-rate '{raw}' trop bas — en dessous de {MIN_RUN_RATE:g} req/s "
+                         f"l'attente entre deux requêtes dépasse {1 / MIN_RUN_RATE:.0f} s et le run "
+                         f"n'avance plus (0 = désarmer le plafond)")
+    scope.run_rate = val
+    scope.run_rate_source = "--run-rate" if val > 0 else ""
+    (say or (lambda line: print(line, flush=True)))(
+        f"[DÉBIT RUN] plafond {'armé à %g req/s' % val if val > 0 else 'DÉSARMÉ'} par --run-rate "
+        f"(portée : les oracles natifs ; les sous-process gardent leur propre débit).")
+    return scope
+
+
 def cmd_plan(args):
     scope = Scope.load(args.scope)
     roe = Roe(scope)                       # pas armé : tout sera VETO ou DRY_RUN
@@ -275,6 +334,7 @@ def _exit_code(engine, interruption=None):
 def cmd_run(args):
     _register_toolspecs(args)              # --toolspec : outils déclaratifs gouvernés, AVANT le plan
     scope = Scope.load(args.scope)
+    _apply_run_rate(args, scope)
     ledger = Ledger(args.ledger) if args.ledger else None
     memory = _make_memory(args)
     durations = _make_durations(args)
@@ -348,6 +408,7 @@ def _workflows_path(args):
 def cmd_campaign(args):
     _register_toolspecs(args)              # --toolspec : outils déclaratifs gouvernés, AVANT le plan
     scope = Scope.load(args.scope)
+    _apply_run_rate(args, scope)
     ledger = Ledger(args.ledger) if args.ledger else None
     memory = _make_memory(args)
     durations = _make_durations(args)
