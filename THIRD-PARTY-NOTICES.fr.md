@@ -33,7 +33,20 @@ une console qui appelle un CDN tiers signale l'engagement en cours à ce tiers.
 - **Version** : 2.211 — la table `name` de la police porte `Version 2.211`
 - **Copyright** : `Copyright 2020 The JetBrains Mono Project Authors`
 
-Les deux avis de copyright ci-dessus sont ceux **lus dans la police elle-même**
+## Libre Franklin
+
+- **Emplacement** : `console/assets/report/polices.css`,
+  `forge/report_assets/polices.css` (la même feuille, police incluse en base64)
+- **Licence** : SIL Open Font License 1.1 (`OFL-1.1`)
+- **Texte** : [`console/assets/report/OFL-LibreFranklin.txt`](console/assets/report/OFL-LibreFranklin.txt),
+  repris dans [`forge/report_assets/OFL-LibreFranklin.txt`](forge/report_assets/OFL-LibreFranklin.txt)
+- **Amont** : <https://github.com/googlefonts/Libre-Franklin>
+- **Version** : 3.000 — la table `name` de la police porte `Version 3.000`
+- **Copyright** : `Copyright 2020 The Libre Franklin Project Authors`
+- **Usage** : le rapport client, qui embarque un sous-ensemble latin en WOFF2 sous le
+  nom de famille CSS `Franklin Rapport`
+
+Les avis de copyright ci-dessus sont ceux **lus dans la police elle-même**
 (table `name`, identifiant 0), pas déduits du nom de fichier. Chaque texte de
 licence a été récupéré de l'amont **tel quel** : celui d'Inter au commit
 `66647c0bb` que la police déclare, celui de JetBrains Mono dans une révision où

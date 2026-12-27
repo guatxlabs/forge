@@ -186,7 +186,7 @@ pub(crate) use crate::cli::*;
 // Rendu des rapports d'engagement (run-report) — purs constructeurs de chaînes markdown + HTML
 // brandé + génération PDF + prose du résumé exécutif + lecture read-only findings/verdicts, extrait
 // de main.rs (PURE MOVE, Wave 2). Re-exporté à la racine pour que les tests inline (`super::*`) ET
-// les appelants inter-modules (reports.rs -> `crate::render_pdf_from_html`, `crate::sev_css_class`,
+// les appelants inter-modules (reports.rs -> `crate::render_pdf_from_html`,
 // `crate::REPORT_CSS`) ET le handler `run_report` (resté dans main.rs) résolvent INCHANGÉS.
 mod report_render;
 pub(crate) use crate::report_render::*;

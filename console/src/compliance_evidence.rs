@@ -324,6 +324,7 @@ pub(crate) fn build_evidence(app: &App, eid: i64, from: Option<i64>, to: Option<
 /// also the PDF source). All dynamic text is HTML-escaped (crate::html_escape). The bundle is already
 /// redacted, so nothing secret can reach this renderer.
 pub(crate) fn render_evidence_html(b: &Value) -> String {
+    use crate::report_render::page;
     let e = |s: &str| crate::html_escape(s);
     let sv = |v: &Value| -> String {
         match v {
@@ -336,73 +337,60 @@ pub(crate) fn render_evidence_html(b: &Value) -> String {
     let mut h = String::new();
     h.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">");
     h.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
-    h.push_str(&format!("<title>Forge — Compliance Evidence — engagement {eid}</title>"));
-    h.push_str("<style>");
-    h.push_str("body{font:14px/1.55 system-ui,'Segoe UI',Roboto,sans-serif;color:#1a1f2b;margin:0;padding:34px;background:#fff}");
-    h.push_str("h1{font-size:22px;margin:0 0 2px}h2{font-size:15px;margin:26px 0 8px;border-bottom:2px solid #2b3a55;padding-bottom:4px}");
-    h.push_str(".muted{color:#5a6473}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all}");
-    h.push_str("table{border-collapse:collapse;width:100%;margin:8px 0;font-size:12px}th,td{border:1px solid #d5dae3;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f0f3f8}");
-    h.push_str(".ok{color:#0a7d33;font-weight:600}.bad{color:#b40020;font-weight:600}");
-    h.push_str(".pill{display:inline-block;background:#eef2f8;border:1px solid #d5dae3;border-radius:10px;padding:1px 8px;font-size:11px;margin-right:6px}");
-    h.push_str("pre.cmd{background:#0f1626;color:#d7e2f4;padding:10px;border-radius:6px;overflow-x:auto;font-size:12px}");
-    h.push_str("@media print{body{padding:0}h2{break-after:avoid}table{break-inside:auto}tr{break-inside:avoid}}");
-    h.push_str("</style></head><body>");
+    h.push_str(&format!("<title>Compliance evidence, engagement {eid}</title>"));
+    // Même feuille que les rapports d'audit ; seul le pied de page change (document en anglais).
+    h.push_str(crate::REPORT_CSS);
+    h.push_str("<style>@page{@bottom-left{content:\"Compliance evidence\"}}h2{font-size:14pt}h1{font-size:24pt;line-height:1.15;margin-bottom:4mm}</style></head><body>");
 
     // Header
-    h.push_str(&format!(
-        "<h1>Forge — Compliance Evidence Bundle</h1><div class=\"muted\">{} · engagement <b>#{}</b> «&nbsp;{}&nbsp;» · tenant {} · mode {} · status {}</div>",
-        e(b["framework"].as_str().unwrap_or("")),
-        eid,
-        e(b["engagement"]["name"].as_str().unwrap_or("")),
-        b["engagement"]["tenant_id"].as_i64().unwrap_or(0),
-        e(b["engagement"]["mode"].as_str().unwrap_or("")),
-        e(b["engagement"]["status"].as_str().unwrap_or("")),
-    ));
     let tf = &b["timeframe"];
-    h.push_str(&format!(
-        "<div class=\"muted\">generated_at {} (epoch) · timeframe from {} to {}</div>",
-        b["generated_at"].as_i64().unwrap_or(0),
-        if sv(&tf["from"]).is_empty() { "—".to_string() } else { sv(&tf["from"]) },
-        if sv(&tf["to"]).is_empty() { "—".to_string() } else { sv(&tf["to"]) },
-    ));
+    let or_dash = |s: String| if s.is_empty() { "—".to_string() } else { s };
+    h.push_str("<h1>Compliance evidence bundle</h1>");
+    page::fiche(&mut h, &[
+        ("Framework", sv(&b["framework"]), false),
+        ("Engagement", format!("{} (no. {eid})", sv(&b["engagement"]["name"])), false),
+        ("Tenant", b["engagement"]["tenant_id"].as_i64().unwrap_or(0).to_string(), false),
+        ("Mode", sv(&b["engagement"]["mode"]), false),
+        ("Status", sv(&b["engagement"]["status"]), false),
+        ("Generated at", format!("{} (epoch)", b["generated_at"].as_i64().unwrap_or(0)), false),
+        ("Timeframe", format!("from {} to {}", or_dash(sv(&tf["from"])), or_dash(sv(&tf["to"]))), false),
+    ]);
 
     // 1) Ledger integrity attestation
     let li = &b["ledger_integrity"];
     h.push_str("<h2>1. Ledger integrity attestation</h2>");
     let chain_ok = li["chain_ok"].as_bool().unwrap_or(false);
-    h.push_str(&format!(
-        "<p><span class=\"pill\">entries {}</span><span class=\"pill\">alg {}</span><span class=\"{}\">hash-chain {}</span></p>",
-        li["entries"].as_u64().unwrap_or(0),
-        e(li["alg"].as_str().unwrap_or("")),
-        if chain_ok { "ok" } else { "bad" },
-        if chain_ok { "VERIFIED" } else { "BROKEN" },
-    ));
-    h.push_str(&format!("<div class=\"muted\">head hash</div><div class=\"mono\">{}</div>", e(&sv(&li["head"]))));
-    h.push_str(&format!("<div class=\"muted\" style=\"margin-top:6px\">Ed25519 public key</div><div class=\"mono\">{}</div>",
-        { let pk = sv(&li["pubkey"]); if pk.is_empty() { "&lt;not exposed — set FORGE_CONSOLE_LEDGER_PUBKEY&gt;".to_string() } else { e(&pk) } }));
-    h.push_str(&format!("<div class=\"muted\" style=\"margin-top:6px\">External non-repudiation verification (public key only):</div><pre class=\"cmd\">{}</pre>", e(li["verify_command"].as_str().unwrap_or(""))));
+    let pk = sv(&li["pubkey"]);
+    page::fiche(&mut h, &[
+        ("Hash-chain", if chain_ok { "VERIFIED" } else { "BROKEN" }.into(), false),
+        ("Entries", li["entries"].as_u64().unwrap_or(0).to_string(), false),
+        ("Algorithm", sv(&li["alg"]), false),
+        ("Head hash", sv(&li["head"]), true),
+        ("Ed25519 public key", if pk.is_empty() { "<not exposed, set FORGE_CONSOLE_LEDGER_PUBKEY>".into() } else { pk }, true),
+    ]);
+    h.push_str(&format!("<p>External non-repudiation verification (public key only):</p><pre>{}</pre>", e(li["verify_command"].as_str().unwrap_or(""))));
 
     // 2) Retention / legal-hold in force
     let rp = &b["retention_policy"];
-    h.push_str("<h2>2. Retention &amp; legal-hold policy</h2>");
-    h.push_str(&format!(
-        "<p><span class=\"pill\">retention {}</span><span class=\"pill\">legal-hold {}</span>{}</p>",
-        if sv(&rp["effective_retention_secs"]).is_empty() { "unset".to_string() } else { format!("{}s", sv(&rp["effective_retention_secs"])) },
-        if rp["legal_hold"].as_bool().unwrap_or(false) { "ACTIVE" } else { "none" },
-        rp["legal_hold_scope"].as_str().map(|s| format!("<span class=\"pill\">scope {}</span>", e(s))).unwrap_or_default(),
-    ));
+    h.push_str("<h2>2. Retention and legal-hold policy</h2>");
+    let retention = sv(&rp["effective_retention_secs"]);
+    page::fiche(&mut h, &[
+        ("Retention", if retention.is_empty() { "unset".into() } else { format!("{retention} s") }, false),
+        ("Legal hold", if rp["legal_hold"].as_bool().unwrap_or(false) { "ACTIVE" } else { "none" }.into(), false),
+        ("Scope", sv(&rp["legal_hold_scope"]), false),
+    ]);
 
     // 3) Authorization audit trail
     h.push_str("<h2>3. Authorization audit trail</h2>");
-    h.push_str("<div class=\"muted\">Who authorized what, when, on which scope (from the tamper-evident ledger).</div>");
+    h.push_str("<p>Who authorized what, when, on which scope (from the tamper-evident ledger).</p>");
     let auth = b["authorization_audit_trail"].as_array().cloned().unwrap_or_default();
     if auth.is_empty() {
-        h.push_str("<p class=\"muted\">No authorization events in the selected window.</p>");
+        h.push_str("<p>No authorization events in the selected window.</p>");
     } else {
         h.push_str("<table><thead><tr><th>seq</th><th>ts</th><th>kind</th><th>actor</th><th>scope</th></tr></thead><tbody>");
         for a in auth.iter() {
             h.push_str(&format!(
-                "<tr><td>{}</td><td class=\"mono\">{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
                 sv(&a["seq"]),
                 e(a["ts"].as_str().unwrap_or("")),
                 e(a["kind"].as_str().unwrap_or("")),
@@ -417,19 +405,19 @@ pub(crate) fn render_evidence_html(b: &Value) -> String {
     let rg = &b["rbac_grant_state"];
     h.push_str("<h2>4. RBAC / grant state (who has access to what)</h2>");
     let accounts = rg["accounts"].as_array().cloned().unwrap_or_default();
-    h.push_str("<h3 style=\"font-size:13px;margin:8px 0 2px\">Console accounts</h3><table><thead><tr><th>login</th><th>role</th><th>state</th></tr></thead><tbody>");
+    h.push_str("<h3>Console accounts</h3><table><thead><tr><th>login</th><th>role</th><th>state</th></tr></thead><tbody>");
     for a in accounts.iter() {
         h.push_str(&format!(
             "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
             e(a["login"].as_str().unwrap_or("")),
             e(a["role"].as_str().unwrap_or("")),
-            if a["disabled"].as_bool().unwrap_or(false) { "<span class=\"bad\">disabled</span>" } else { "active" },
+            if a["disabled"].as_bool().unwrap_or(false) { "disabled" } else { "active" },
         ));
     }
     h.push_str("</tbody></table>");
     let grants = rg["tenant_grants"].as_array().cloned().unwrap_or_default();
     if !grants.is_empty() {
-        h.push_str("<h3 style=\"font-size:13px;margin:8px 0 2px\">Tenant grants (this tenant)</h3><table><thead><tr><th>login</th><th>tenant role</th></tr></thead><tbody>");
+        h.push_str("<h3>Tenant grants (this tenant)</h3><table><thead><tr><th>login</th><th>tenant role</th></tr></thead><tbody>");
         for g in grants.iter() {
             h.push_str(&format!("<tr><td>{}</td><td>{}</td></tr>", e(g["login"].as_str().unwrap_or("")), e(g["tenant_role"].as_str().unwrap_or(""))));
         }
@@ -437,7 +425,7 @@ pub(crate) fn render_evidence_html(b: &Value) -> String {
     }
     let maps = rg["group_mappings"].as_array().cloned().unwrap_or_default();
     if !maps.is_empty() {
-        h.push_str("<h3 style=\"font-size:13px;margin:8px 0 2px\">IdP group → role mappings (this tenant)</h3><table><thead><tr><th>group</th><th>role</th><th>tenant role</th></tr></thead><tbody>");
+        h.push_str("<h3>IdP group → role mappings (this tenant)</h3><table><thead><tr><th>group</th><th>role</th><th>tenant role</th></tr></thead><tbody>");
         for m in maps.iter() {
             h.push_str(&format!(
                 "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
@@ -453,27 +441,25 @@ pub(crate) fn render_evidence_html(b: &Value) -> String {
     let ba = &b["backup_attestation"];
     h.push_str("<h2>5. Backup attestation (restore-proven)</h2>");
     let proven = ba["restore_proven"].as_bool().unwrap_or(false);
-    h.push_str(&format!(
-        "<p><span class=\"{}\">restore {}</span> · restore validations: {} · backup events: {} · last backup run: {}</p>",
-        if proven { "ok" } else { "bad" },
-        if proven { "PROVEN" } else { "NOT PROVEN" },
-        ba["restore_validations"].as_i64().unwrap_or(0),
-        ba["backup_events"].as_i64().unwrap_or(0),
-        { let s = sv(&ba["backup_last_run"]); if s.is_empty() { "—".to_string() } else { e(&s) } },
-    ));
+    page::fiche(&mut h, &[
+        ("Restore", if proven { "PROVEN" } else { "NOT PROVEN" }.into(), false),
+        ("Restore validations", ba["restore_validations"].as_i64().unwrap_or(0).to_string(), false),
+        ("Backup events", ba["backup_events"].as_i64().unwrap_or(0).to_string(), false),
+        ("Last backup run", or_dash(sv(&ba["backup_last_run"])), false),
+    ]);
 
     // 6) Counts
     let c = &b["counts"];
     h.push_str("<h2>6. Scope counts</h2>");
-    h.push_str(&format!(
-        "<p><span class=\"pill\">findings {}</span><span class=\"pill\">runrecords {}</span><span class=\"pill\">ledger entries {}</span><span class=\"pill\">authorization events {}</span></p>",
-        c["findings"].as_i64().unwrap_or(0),
-        c["runrecords"].as_i64().unwrap_or(0),
-        c["ledger_entries"].as_i64().unwrap_or(0),
-        c["authorization_events"].as_i64().unwrap_or(0),
-    ));
+    let n = |k: &str| c[k].as_i64().unwrap_or(0).to_string();
+    page::fiche(&mut h, &[
+        ("Findings", n("findings"), false),
+        ("Run records", n("runrecords"), false),
+        ("Ledger entries", n("ledger_entries"), false),
+        ("Authorization events", n("authorization_events"), false),
+    ]);
 
-    h.push_str(&format!("<hr style=\"margin:24px 0;border:0;border-top:1px solid #d5dae3\"><div class=\"muted\">{}</div>", e(b["redaction"].as_str().unwrap_or(""))));
+    h.push_str(&format!("<p class=\"petit\">{}</p>", e(b["redaction"].as_str().unwrap_or(""))));
     h.push_str("</body></html>");
     h
 }

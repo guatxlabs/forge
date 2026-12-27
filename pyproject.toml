@@ -36,7 +36,7 @@ packages = ["forge", "forge.modules"]
 # `forge tools list|install` ne trouverait plus son manifeste (et le Dockerfile, qui le lit AU BUILD
 # depuis le dépôt, ne le remarquerait pas). Cf. forge/toolsmanifest.py.
 [tool.setuptools.package-data]
-forge = ["tools.json"]
+forge = ["tools.json", "report_assets/*"]
 
 # --- mypy : gate de typage scopé au COEUR de sûreté (ROE / ledger / planner / engine) ---
 # mypy est un outil de DEV uniquement (jamais une dépendance runtime — cf. `dependencies = []`). Installer

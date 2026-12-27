@@ -77,7 +77,8 @@ class TestDocxPartiality(unittest.TestCase):
 
     def test_docx_banner_forbids_reading_absence_as_a_clean_bill(self):
         xml = _docx_text(_data(run_status="failed"))
-        self.assertIn("une absence de finding", xml)
+        # « constat » et non « finding » : la phrase s'adresse au commanditaire, pas à l'opérateur.
+        self.assertIn("une absence de constat", xml)
         self.assertIn("PAS une absence de vulnérabilité", xml)
 
     def test_docx_complete_engagement_carries_no_banner(self):

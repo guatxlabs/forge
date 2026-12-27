@@ -872,3 +872,19 @@ use super::*;
         let v = redacted_ledger_signer();
         assert!(v.get("advanced_flag").map(|f| f.is_boolean()).unwrap_or(false), "{v}");
     }
+
+    /// L'attestation HTML partage la feuille des rapports : autonome, échappée, intégrité lisible.
+    #[test]
+    fn evidence_html_is_self_contained_and_escaped() {
+        let b = json!({
+            "framework": "SOC 2", "generated_at": 1782432000,
+            "engagement": {"id": 7, "name": "<b>x</b>", "tenant_id": 1, "mode": "grey", "status": "active"},
+            "ledger_integrity": {"chain_ok": false, "entries": 3, "alg": "ed25519", "head": "abc", "pubkey": "",
+                                 "verify_command": "forge ledger verify"},
+        });
+        let h = crate::compliance_evidence::render_evidence_html(&b);
+        assert!(h.contains("&lt;b&gt;x&lt;/b&gt;") && !h.contains("<b>x</b>"), "nom échappé");
+        assert!(h.contains("<td>BROKEN</td>") && h.contains("<td>NOT PROVEN</td>"), "un échec se lit comme un échec");
+        assert!(h.contains("&lt;not exposed"), "clé absente DITE");
+        assert!(!h.contains("src=\""), "aucune ressource externe");
+    }

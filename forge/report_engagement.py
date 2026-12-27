@@ -37,8 +37,11 @@ d'autres données. `filter_findings_for_engagement` sert de garde côté appelan
 champ texte est passé par `redact_secrets` AVANT rendu, dans TOUS les formats (HTML/CSV/JSON/DOCX).
 """
 import csv
+import functools
 import io
 import json
+import os
+import re
 import shutil
 import subprocess
 import unicodedata
@@ -196,11 +199,10 @@ def partiality_sentence(runs):
     cut = interrupted_runs(runs)
     if not cut:
         return ""
-    detail = " · ".join(f"{rid} ({why})" for rid, _st, why in cut)
-    return (f"⚠️ ENGAGEMENT PARTIEL — {len(cut)} run(s) sur {len(runs)} ne sont pas allés au bout : "
-            f"{detail}. Ce rapport n'agrège que ce qui a effectivement tourné : une absence de finding "
-            f"n'y vaut PAS une absence de vulnérabilité, et aucun verdict — surtout pas négatif — n'a "
-            f"été émis pour ce qui n'a jamais été tenté.")
+    detail = ", ".join(f"{rid} ({why})" for rid, _st, why in cut)
+    return (f"ENGAGEMENT PARTIEL : {len(cut)} run(s) sur {len(runs)} ne sont pas allés au bout : "
+            f"{detail}. Ce rapport n'agrège que ce qui a effectivement tourné : une absence de constat "
+            f"n'y vaut PAS une absence de vulnérabilité, et aucun verdict n'a été émis pour ce qui n'a jamais été tenté.")
 
 
 # --- helpers d'affichage ---------------------------------------------------------------------
@@ -220,11 +222,6 @@ def _cvss_display(f):
     if not vec:
         return f"{score:.1f}"
     return f"{score:.1f} ({vec})"
-
-
-def _dash(s):
-    s = (s or "").strip() if isinstance(s, str) else s
-    return s if s else "—"
 
 
 # =============================================================================================
@@ -322,36 +319,19 @@ def build_json(data):
 # =============================================================================================
 #  HTML (primaire) — document AUTONOME brandé
 # =============================================================================================
-_HTML_CSS = """<style>
-:root{--bg:#0b0f17;--card:#141b27;--bd:#243044;--hd:#eaf2fb;--fg:#cdd9e6;--mut:#8aa0b4;--acc:#ff5a5f;
---crit:#ff6b6b;--high:#ffa94d;--med:#ffd43b;--low:#74c0fc;--info:#8aa0b4;
---sans:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;--mono:ui-monospace,'JetBrains Mono',monospace}
-*{box-sizing:border-box}body{margin:0 auto;max-width:920px;padding:0 28px 64px;background:var(--bg);
-color:var(--fg);font-family:var(--sans);line-height:1.6;font-size:14px}
-h1,h2,h3{color:var(--hd);line-height:1.25}h2{font-size:20px;margin:30px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--bd)}
-h3{font-size:15px;margin:16px 0 8px}code{font-family:var(--mono);background:#0c1422;border:1px solid var(--bd);border-radius:5px;padding:1px 5px;color:var(--acc)}
-pre{font-family:var(--mono);font-size:12px;background:#0c1422;border:1px solid var(--bd);border-radius:8px;padding:10px 12px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
-.muted{color:var(--mut)}.cover{text-align:center;padding:56px 0 24px;border-bottom:1px solid var(--bd)}
-.cover img{max-height:96px;max-width:280px;margin-bottom:14px}
-.cover .cust{font-size:30px;font-weight:800;color:var(--hd)}.cover .vendor{color:var(--mut);margin-top:4px}
-.cover .title{font-size:22px;margin:18px 0 6px;color:var(--acc)}.cover .conf{margin-top:24px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
-.sevgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
-.sevcard{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px 8px;text-align:center}
-.sevcard .n{font-size:26px;font-weight:800}.sevcard .l{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
-.sev-CRITICAL{border-color:var(--crit)}.sev-CRITICAL .n{color:var(--crit)}
-.sev-HIGH{border-color:var(--high)}.sev-HIGH .n{color:var(--high)}
-.sev-MEDIUM{border-color:var(--med)}.sev-MEDIUM .n{color:var(--med)}
-.sev-LOW{border-color:var(--low)}.sev-LOW .n{color:var(--low)}
-.finding{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px 16px;margin:12px 0;break-inside:avoid}
-.badge{display:inline-block;font-size:11px;font-weight:800;padding:2px 8px;border-radius:6px;border:1px solid var(--bd)}
-.b-CRITICAL{color:var(--crit);border-color:var(--crit)}.b-HIGH{color:var(--high);border-color:var(--high)}
-.b-MEDIUM{color:var(--med);border-color:var(--med)}.b-LOW{color:var(--low);border-color:var(--low)}.b-INFO{color:var(--info)}
-.chip{display:inline-block;font-size:11px;background:#0c1422;border:1px solid var(--bd);border-radius:6px;padding:2px 7px;margin:2px 4px 2px 0}
-table{border-collapse:collapse;width:100%;font-size:12px}th,td{border:1px solid var(--bd);padding:5px 8px;text-align:left}
-th{color:var(--mut);font-weight:600}
-@media print{body{max-width:none;color:#000;background:#fff}.finding,.sevcard{break-inside:avoid}
-*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-</style>"""
+#: Dossier des feuilles du rapport (style, polices embarquées). MÊMES fichiers que
+#: `console/assets/report/` : les deux moteurs rendent le même document.
+_ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_assets")
+
+
+@functools.lru_cache(maxsize=1)
+def _html_css():
+    """`<style>` du rapport, polices comprises : le document reste AUTONOME (aucune ressource externe)."""
+    parts = []
+    for name in ("polices.css", "rapport.css"):
+        with open(os.path.join(_ASSETS, name), encoding="utf-8") as fh:
+            parts.append(fh.read())
+    return "<style>\n" + "".join(parts) + "</style>"
 
 
 def _e(s):
@@ -361,191 +341,407 @@ def _e(s):
             .replace('"', "&quot;").replace("'", "&#39;"))
 
 
-def build_html(data):
-    """Rapport d'engagement HTML BRANDÉ, document autonome (CSS inliné, imprimable). Contenu : en-tête
-    de branding (nom client + logo), résumé exécutif (comptes par sévérité/classe/statut), findings
-    groupés sévérité→classe (CWE/MITRE/sévérité/evidence/PoC/remédiation, secrets RÉDIGÉS), couverture
-    ATT&CK (techniques exercées + détecté/raté si source configurée), annexe chaîne-de-custody (head
-    du ledger + clé publique Ed25519). Tout texte dynamique est échappé HTML."""
-    norm = data if data.get("summary") else normalize(data)
-    b = norm["branding"]
-    eng = norm["engagement"]
-    summ = norm["summary"]
-    findings = norm["findings"]
-    vendor = (b.get("vendor") or "GuatX Forge").strip()
-    conf = (b.get("confidentiality") or "Document confidentiel — diffusion restreinte au commanditaire").strip()
+# =============================================================================================
+#  CONTENU DU RAPPORT — une seule description, rendue en HTML ET en DOCX
+# =============================================================================================
+# Le HTML et le DOCX écrivaient chacun leur propre texte : ils avaient dérivé (l'échange de preuve
+# manquait au DOCX, la bannière de partialité aussi pendant un temps). `_document` décrit donc le
+# rapport UNE fois, en blocs neutres ; `build_html` et `_docx_document_xml` ne font que les poser.
+#
+# Blocs : ("h2", ancre, texte) · ("h3", texte) · ("h4", texte) · ("p", texte) · ("avis", texte)
+#         ("reserve", texte) · ("pre", texte) · ("puces", [texte]) · ("sommaire",)
+#         ("table", [en-têtes], [[cellule]]) · ("fiche", [(clé, cellule)]) · ("constat", numéro, titre)
+# Une cellule est un texte, ou `(texte, classe)` avec classe ∈ {n, code} ∪ classes de gravité.
 
-    h = ['<!doctype html><html lang="fr"><head><meta charset="utf-8">',
-         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-         f'<title>{_e(_brand_name(b))} — rapport d\'engagement</title>', _HTML_CSS, "</head><body>"]
+#: Gravités : classe CSS, libellé, et ce que le commanditaire doit en comprendre.
+GRAVITES = OrderedDict((
+    ("CRITICAL", ("critique", "Critique",
+                  "Prise de contrôle ou accès massif aux données. À corriger immédiatement.")),
+    ("HIGH", ("elevee", "Élevée",
+              "Atteinte directe aux données ou aux comptes. À corriger en priorité.")),
+    ("MEDIUM", ("moyenne", "Moyenne",
+                "Exploitation sous conditions, ou effet limité. À corriger dans le cycle courant.")),
+    ("LOW", ("faible", "Faible",
+             "Effet réduit. À corriger à l'occasion d'une évolution.")),
+    ("INFO", ("info", "Information",
+              "Observation sans effet démontré. Aucune correction exigée.")),
+))
 
-    # ---- page de garde / branding ----
-    h.append('<section class="cover">')
-    logo = (b.get("logo") or "").strip()
-    if logo:
-        h.append(f'<img src="{_e(logo)}" alt="logo">')
-    h.append(f'<div class="cust">{_e(_brand_name(b))}</div>')
-    h.append(f'<div class="vendor">Évaluation de sécurité — {_e(vendor)}</div>')
-    h.append(f'<div class="title">Rapport d\'engagement : {_e(eng.get("name") or "engagement")}</div>')
-    meta = [f'engagement #{_e(eng.get("id"))}', f'mode {_e(eng.get("mode") or "—")}',
-            f'statut {_e(eng.get("status") or "—")}', f'généré le {_e(norm.get("generated"))}']
-    if eng.get("classification"):
-        meta.append(f'classification {_e(eng.get("classification"))}')
-    h.append(f'<div class="muted">{" · ".join(meta)}</div>')
-    h.append(f'<div class="conf">{_e(conf)}</div>')
-    h.append("</section>")
+#: Statuts qui valent PREUVE (miroir de `report_view.PROVEN_STATUSES`, plus la saisie manuelle).
+_PROUVES = frozenset({"vulnerable", "submitted", "accepted", "confirmé", "confirmed"})
 
-    # ---- partialité : la bannière BORNE le résumé exécutif, donc elle le PRÉCÈDE ----
-    _partial = partiality_sentence(norm.get("runs"))
-    if _partial:
-        h.append(f'<p class="conf">{_e(_partial)}</p>')
+_ETATS = {
+    "vulnerable": "Confirmé par une preuve", "submitted": "Confirmé par une preuve",
+    "accepted": "Confirmé par une preuve", "confirmé": "Confirmé", "confirmed": "Confirmé",
+    "tested": "Testé, exploitation non démontrée",
+    "reported_by_tool": "Signalé par un outil, non vérifié à la main",
+    "informative": "Informatif", "invalid": "Écarté",
+}
 
-    # ---- résumé exécutif ----
-    h.append('<section><h2>Résumé exécutif</h2>')
-    scope_in = ", ".join(eng.get("scope_in") or []) or "—"
-    h.append(f'<p>Cet engagement a couvert le périmètre <code>{_e(scope_in)}</code>. '
-             f'{_e(_prose_counts(summ))}</p>')
-    h.append('<div class="sevgrid">')
-    for s in reversed(SEVERITIES):
-        h.append(f'<div class="sevcard sev-{s}"><div class="n">{summ["by_severity"].get(s, 0)}</div>'
-                 f'<div class="l">{s}</div></div>')
-    h.append("</div>")
-    if summ["by_vuln_class"]:
-        h.append("<h3>Par classe de vulnérabilité</h3><table><tr><th>Classe</th><th>#</th></tr>")
-        for vc, n in summ["by_vuln_class"].items():
-            h.append(f"<tr><td>{_e(vc)}</td><td>{n}</td></tr>")
-        h.append("</table>")
-    if summ["by_status"]:
-        h.append("<h3>Par statut</h3><table><tr><th>Statut</th><th>#</th></tr>")
-        for st, n in summ["by_status"].items():
-            h.append(f"<tr><td>{_e(st)}</td><td>{n}</td></tr>")
-        h.append("</table>")
-    h.append("</section>")
+_MODES = {"grey": "Boîte grise", "gray": "Boîte grise", "black": "Boîte noire", "white": "Boîte blanche",
+          "propose": "Actions soumises à l'accord d'un opérateur",
+          "auto": "Exécution automatique dans les règles d'engagement"}
 
-    # ---- findings groupés sévérité -> classe ----
-    h.append('<section><h2>Findings</h2>')
-    if not findings:
-        h.append('<p class="muted">Aucun finding retenu sur cet engagement.</p>')
-    for sev, classes in group_findings(findings):
-        h.append(f'<h3><span class="badge b-{sev}">{sev}</span></h3>')
-        for vc, items in classes:
-            h.append(f'<div class="muted">Classe : <b>{_e(vc)}</b></div>')
-            for f in items:
-                h.append('<article class="finding">')
-                h.append(f'<h3>{_e(f.get("title") or "(sans titre)")} '
-                         f'<span class="muted">{_e(f.get("target"))}</span></h3>')
-                h.append(f'<div><span class="chip"><b>CWE</b> {_e(_dash(f.get("cwe")))}</span>'
-                         f'<span class="chip"><b>CVSS</b> {_e(_dash(_cvss_display(f)))}</span>'
-                         f'<span class="chip"><b>ATT&amp;CK</b> {_e(_dash(f.get("mitre")))}</span>'
-                         f'<span class="chip"><b>Statut</b> {_e(_dash(f.get("status")))}</span>'
-                         f'<span class="chip"><b>Outil</b> {_e(_dash(f.get("tool")))}</span></div>')
-                if f.get("evidence"):
-                    h.append(f'<div><b>Evidence</b><pre>{_e(f.get("evidence"))}</pre></div>')
-                if f.get("poc"):
-                    h.append(f'<div><b>PoC</b><pre>{_e(f.get("poc"))}</pre></div>')
-                if f.get("fix"):
-                    h.append(f'<div><b>Remédiation</b><p>{_e(f.get("fix"))}</p></div>')
-                h.append("</article>")
-    h.append("</section>")
+_MOIS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre",
+         "octobre", "novembre", "décembre")
 
-    # ---- couverture ATT&CK ----
-    h.append('<section><h2>Couverture ATT&amp;CK</h2>')
-    _html_attack(h, norm.get("attack") or {})
-    h.append("</section>")
 
-    # ---- annexe chaîne de custody ----
-    h.append('<section><h2>Annexe — chaîne de custody</h2>')
-    _html_custody(h, norm.get("custody") or {})
-    h.append("</section>")
+def _pl(n, un, plusieurs=None):
+    """« 1 constat », « 3 constats » (accord au nombre)."""
+    return f"{n} {un if n < 2 else (plusieurs or un + 's')}"
 
-    h.append("</body></html>")
-    return "".join(h)
+
+def _date(ts):
+    """« 3 juillet 2026 » depuis un horodatage ISO ; le texte d'origine s'il n'en est pas un."""
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})(?!\d)", str(ts or ""))
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        return str(ts or "")
+    jour = int(m.group(3))
+    return f"{'1er' if jour == 1 else jour} {_MOIS[int(m.group(2)) - 1]} {m.group(1)}"
+
+
+def _moment(ts):
+    """« 2026-07-03 14:05 » depuis un horodatage ISO ; le texte d'origine s'il n'en est pas un."""
+    m = re.match(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", str(ts or ""))
+    return f"{m.group(1)} {m.group(2)}" if m else str(ts or "")
+
+
+def _statut(f):
+    return str(f.get("status") or "tested").strip().lower() or "tested"
+
+
+def _partage(findings):
+    """`(constats, sans_faille, non_verifies)`. Un `skipped` n'est PAS un constat : il dit qu'une
+    vérification n'a pas eu lieu. Le ranger parmi les constats gonflait le compte et cachait la limite."""
+    constats, tenus, manques = [], [], []
+    for f in findings or []:
+        st = _statut(f)
+        (manques if st == "skipped" else tenus if st == "not_vulnerable" else constats).append(f)
+    return constats, tenus, manques
+
+
+def _avis(by_sev, partiel, non_verifies, essais):
+    """Avis d'audit, DÉDUIT des seules données. Un audit incomplet ne rend jamais un avis favorable."""
+    suite = " L'audit est de plus incomplet." if partiel else ""
+    crit, high, med = (by_sev.get(s) or 0 for s in ("CRITICAL", "HIGH", "MEDIUM"))
+    if crit:
+        return ("Avis : défavorable. " + _pl(crit, "constat critique appelle", "constats critiques appellent")
+                + " une correction immédiate." + suite)
+    if high:
+        return ("Avis : défavorable en l'état. "
+                + _pl(high, "constat de gravité élevée est", "constats de gravité élevée sont")
+                + " à corriger en priorité." + suite)
+    if med:
+        return ("Avis : favorable sous réserve de corriger "
+                + _pl(med, "constat de gravité moyenne", "constats de gravité moyenne") + "." + suite)
+    if partiel:
+        return ("Avis : réservé. Une partie des essais n'est pas allée au bout, l'absence de constat grave "
+                "ne vaut donc pas un bon résultat.")
+    if not essais:
+        return "Avis : non rendu. Aucun essai n'a été enregistré."
+    if non_verifies:
+        return ("Avis : réservé. Aucun constat grave, mais "
+                + _pl(non_verifies, "vérification n'a pas abouti", "vérifications n'ont pas abouti") + ".")
+    return "Avis : favorable sur le périmètre testé. Aucun constat de gravité moyenne ou supérieure."
 
 
 def _prose_counts(summ):
     total = summ.get("total", 0)
     if total == 0:
-        return "Aucun finding n'a été retenu."
+        return "Aucun constat n'a été retenu."
+    labels = {"CRITICAL": ("critique", "critiques"), "HIGH": ("de gravité élevée",) * 2,
+              "MEDIUM": ("de gravité moyenne",) * 2, "LOW": ("de gravité faible",) * 2,
+              "INFO": ("d'information",) * 2}
     parts = []
-    labels = {"CRITICAL": "critique", "HIGH": "élevé", "MEDIUM": "moyen", "LOW": "faible", "INFO": "informatif"}
     for s in reversed(SEVERITIES):
         n = summ["by_severity"].get(s, 0)
         if n:
-            w = labels[s] + ("s" if n > 1 else "")
-            parts.append(f"{n} {w}")
-    return f"L'évaluation a retenu {total} finding{'s' if total > 1 else ''} : {', '.join(parts)}."
+            parts.append(f"{n} {labels[s][n > 1]}")
+    return f"L'audit retient {_pl(total, 'constat')} : {', '.join(parts)}."
 
 
-def _html_attack(h, attack):
+def _gravite(sev):
+    cls, lib, _ = GRAVITES[sev]
+    return (lib, cls)
+
+
+def _document(norm):
+    """Décrit le rapport : `{"garde": {...}, "blocs": [...]}`. Pur. N'écrit que ce que les données
+    portent ; un champ absent n'est pas affiché, il n'est jamais inventé."""
+    b, eng = norm["branding"], norm["engagement"]
+    runs = [r or {} for r in (norm.get("runs") or [])]
+    constats, tenus, manques = _partage(norm["findings"])
+    summ = summarize(constats)
+    by_sev = summ["by_severity"]
+    partiel = partiality_sentence(runs)
+    numerotes = []
+    for _sev, classes in group_findings(constats):
+        for _vc, items in classes:
+            for f in items:
+                numerotes.append((f"C-{len(numerotes) + 1:02d}", f))
+    vendor = (b.get("vendor") or "GuatX Forge").strip()
+    conf = (b.get("confidentiality")
+            or "Document confidentiel, diffusion restreinte au commanditaire").strip()
+    scope_in, scope_out = eng.get("scope_in") or [], eng.get("scope_out") or []
+
+    garde = {
+        "logo": (b.get("logo") or "").strip(),
+        "titre": "Audit de sécurité",
+        "objet": str(eng.get("name") or "") or ", ".join(scope_in) or "Périmètre non nommé",
+        "reserve": partiel,
+        "fiche": [(k, v) for k, v in (
+            ("Commanditaire", _brand_name(b)),
+            ("Réalisé par", vendor),
+            ("Référence", f"Engagement n° {eng.get('id')}" if eng.get("id") not in (None, "") else ""),
+            ("Établi le", _date(norm.get("generated"))),
+            ("Classification", eng.get("classification")),
+            ("Diffusion", conf)) if v],
+    }
+
+    d = [("h2", "synthese", "Résumé exécutif"),
+         ("avis", _avis(by_sev, bool(partiel), len(manques), bool(runs or norm["findings"])))]
+    intro = (f"L'audit a porté sur {', '.join(scope_in)}. " if scope_in else "") + _prose_counts(summ)
+    prouves = sum(1 for f in constats if _statut(f) in _PROUVES)
+    if constats:
+        intro += (" Aucun n'est confirmé par une preuve d'exploitation." if not prouves
+                  else " Tous sont confirmés par une preuve." if prouves == len(constats)
+                  else f" {_pl(prouves, 'est confirmé', 'sont confirmés')} par une preuve.")
+    d.append(("p", intro))
+    graves = [(n, f) for n, f in numerotes if _norm_sev(f) in ("CRITICAL", "HIGH")]
+    if graves:
+        d.append(("p", "À traiter en premier :"))
+        d.append(("puces", [f"{n}, {f.get('title') or 'Sans titre'} ({f.get('target') or 'cible non précisée'})"
+                            for n, f in graves[:3]]))
+    if manques:
+        d.append(("p", _pl(len(manques), "vérification n'a pas abouti", "vérifications n'ont pas abouti")
+                  + ". Voir la partie « Limites de cet audit »."))
+    d.append(("table", ["Gravité", ("Constats", "n"), "Ce que cela veut dire"],
+              [[_gravite(s), (str(by_sev.get(s, 0)), "n"), GRAVITES[s][2]] for s in GRAVITES]))
+    d.append(("sommaire",))
+
+    # ---- périmètre ----
+    d.append(("h2", "perimetre", "Périmètre et conditions"))
+    mode = str(eng.get("mode") or "")
+    d.append(("fiche", [(k, v) for k, v in (
+        ("Cibles", ", ".join(scope_in) or "Non précisées"),
+        ("Exclusions", ", ".join(scope_out)),
+        ("Conditions", _MODES.get(mode.lower(), mode))) if v]))
+    if runs:
+        d.append(("p", "Chaque essai est gouverné par des règles d'engagement : une action peut être "
+                       "exécutée, seulement simulée, ou refusée."))
+        rows = []
+        for r in runs:
+            st = str(r.get("status") or "")
+            etat = INTERRUPTED_RUN_STATUS.get(st.strip().lower()) or ("terminé" if st == "done" else st)
+            rows.append([(str(r.get("run_id") or "?"), "code"), _moment(r.get("started")), etat]
+                        + [(str(r.get(k) or 0), "n") for k in ("fired", "dry_run", "vetoed", "errors")])
+        d.append(("table", ["Essai", "Début", "État", ("Exécutées", "n"), ("Simulées", "n"),
+                            ("Refusées", "n"), ("Erreurs", "n")], rows))
+
+    # ---- constats ----
+    d.append(("h2", "constats", "Constats"))
+    if not numerotes:
+        d.append(("p", "Aucun constat n'a été retenu."))
+    recap = [(n, f) for n, f in numerotes if _norm_sev(f) != "INFO"]
+    if len(recap) > 1:
+        d.append(("table", ["Réf.", "Constat", "Cible", "Gravité"],
+                  [[(n, "cle"), str(f.get("title") or "Sans titre"), str(f.get("target") or ""),
+                    _gravite(_norm_sev(f))] for n, f in recap]))
+        infos = len(numerotes) - len(recap)
+        if infos:
+            d.append(("p", _pl(infos, "constat d'information figure", "constats d'information figurent")
+                      + " à la suite, sans être repris dans ce tableau."))
+    for n, f in numerotes:
+        _bloc_constat(d, n, f)
+
+    # ---- ce qui a tenu / limites ----
+    if tenus:
+        d.append(("h2", "resiste", "Ce qui a résisté"))
+        d.append(("p", "Ces attaques ont été menées sans succès."))
+        d.append(("table", ["Attaque", "Cible", "Outil"],
+                  [[str(f.get("title") or "Sans titre"), str(f.get("target") or ""),
+                    (str(f.get("tool") or ""), "code")] for f in tenus]))
+    d.append(("h2", "limites", "Limites de cet audit"))
+    d.append(("p", "L'audit décrit l'état des cibles pendant les essais. Une classe de faille absente de "
+                   "ce rapport n'est pas pour autant écartée : seules les vérifications citées ont été faites."))
+    if manques:
+        d.append(("p", "Les vérifications suivantes n'ont pas pu être menées à bien. Elles ne permettent "
+                       "aucune conclusion, dans un sens ni dans l'autre."))
+        d.append(("table", ["Vérification", "Cible", "Raison"],
+                  [[str(f.get("title") or f.get("tool") or "Sans titre"), str(f.get("target") or ""),
+                    str(f.get("evidence") or "Non précisée")] for f in manques]))
+
+    d.append(("h2", "attack", "Couverture ATT&CK"))
+    _blocs_attack(d, norm.get("attack") or {})
+    d.append(("h2", "custody", "Annexe : intégrité du journal des essais"))
+    _blocs_custody(d, norm.get("custody") or {})
+    return {"garde": garde, "blocs": d}
+
+
+def _bloc_constat(d, numero, f):
+    sev = _norm_sev(f)
+    cvss = _cvss_display(f)
+    vc, cwe = _vuln_class(f), str(f.get("cwe") or "")
+    d.append(("constat", numero, str(f.get("title") or "Sans titre")))
+    d.append(("fiche", [(k, v) for k, v in (
+        ("Gravité", (_gravite(sev)[0], _gravite(sev)[1], f", CVSS {cvss}" if cvss else "")),
+        ("Type", ", ".join(x for x in (vc, cwe if cwe.lower() != vc.lower() else "") if x)),
+        ("Cible", (str(f.get("target") or ""), "code") if f.get("target") else ""),
+        ("État", "" if sev == "INFO" and _statut(f) == "tested"
+         else _ETATS.get(_statut(f), str(f.get("status") or ""))),
+        ("Technique", f"ATT&CK {f.get('mitre')}" if f.get("mitre") else ""),
+        ("Outil", (str(f.get("tool")), "code") if f.get("tool") else "")) if v]))
+    if f.get("evidence"):
+        d += [("h4", "Preuve"), ("pre", str(f["evidence"]))]
+    if f.get("poc"):
+        d += [("h4", "Reproduction"), ("pre", str(f["poc"]))]
+    if not (f.get("evidence") or f.get("poc")) and sev != "INFO":
+        d.append(("p", "Aucune preuve n'est enregistrée pour ce constat : il reste à confirmer."))
+    if f.get("fix"):
+        d += [("h4", "Correction"), ("p", str(f["fix"]))]
+
+
+def _blocs_attack(d, attack):
     techs = attack.get("techniques") or []
     if techs:
-        h.append("<h3>Techniques exercées</h3><table><tr><th>ATT&amp;CK</th><th>Kind(s)</th>"
-                 "<th>Cible(s)</th><th>Tirs</th></tr>")
-        for t in techs:
-            kinds = ", ".join(t.get("kinds") or []) or "—"
-            tgts = ", ".join(t.get("targets") or []) or "—"
-            h.append(f'<tr><td><code>{_e(t.get("mitre"))}</code></td><td>{_e(kinds)}</td>'
-                     f'<td>{_e(tgts)}</td><td>{_e(t.get("fires"))}</td></tr>')
-        h.append("</table>")
+        d.append(("p", "Techniques du référentiel MITRE ATT&CK exercées pendant l'audit."))
+        d.append(("table", ["Technique", "Module", "Cible", ("Essais", "n")],
+                  [[(str(t.get("mitre") or ""), "cle"), (", ".join(t.get("kinds") or []) or "—", "code"),
+                    ", ".join(t.get("targets") or []) or "—", (str(t.get("fires") or 0), "n")]
+                   for t in techs]))
     else:
-        h.append('<p class="muted">Aucune technique ATT&amp;CK taggée n\'a été tirée sur cet engagement.</p>')
+        d.append(("p", "Aucune technique ATT&CK n'a été exercée sur cet engagement."))
     if not attack.get("detection_source_configured"):
-        h.append('<p class="muted">Aucune source de détection configurée — Forge en autonome. '
-                 'Matrice détecté/raté indisponible (aucune couverture inventée).</p>')
+        d.append(("p", "Aucune source de détection n'était configurée, Forge a fonctionné en autonome. Ce "
+                       "rapport ne dit donc pas si ces attaques auraient été détectées."))
         return
     # TROIS ÉTATS rendus séparément — le rapport client ne doit pas dire autre chose que l'API.
-    h.append("<h3>Détection (source configurée)</h3><ul>")
-    h.append(f'<li>Tirées : {_e(attack.get("techniques_fired", 0))} · '
-             f'Détectées EXACTEMENT : {_e(attack.get("techniques_detected", 0))} · '
-             f'Couverture parente approximative : {_e(attack.get("techniques_parent_approx", 0))} · '
-             f'Ratées : {_e(attack.get("techniques_missed", 0))}</li></ul>')
-    missed = attack.get("missed") or []
-    if missed:
-        h.append("<h3>Techniques NON détectées (trous)</h3><ul>")
-        for m in missed:
-            h.append(f'<li><code>{_e(m.get("mitre"))}</code> — tirée {_e(m.get("fires", 0))}×</li>')
-        h.append("</ul>")
+    d.append(("h3", "Détection par la supervision"))
+    d.append(("table", ["Résultat", ("Techniques", "n")], [
+        ["Exercées", (str(attack.get("techniques_fired", 0)), "n")],
+        ["Détectées exactement", (str(attack.get("techniques_detected", 0)), "n")],
+        ["Seule la technique parente alerte (non compté comme détecté)",
+         (str(attack.get("techniques_parent_approx", 0)), "n")],
+        ["Non détectées", (str(attack.get("techniques_missed", 0)), "n")]]))
+    if attack.get("missed"):
+        d.append(("h3", "Techniques non détectées"))
+        d.append(("puces", [f"{m.get('mitre')}, exercée {m.get('fires', 0)} fois" for m in attack["missed"]]))
     # ANGLE MORT NOMMÉ : sous-technique tirée, seule la parente est couverte. JAMAIS compté comme
     # détecté — une règle parente générique ne prouve pas la couverture de ce vecteur.
-    approx = attack.get("parent_approx") or []
-    if approx:
-        h.append("<h3>Couverture parente approximative (angle mort — NON comptée comme détectée)</h3><ul>")
-        for a in approx:
-            h.append(f'<li><code>{_e(a.get("mitre"))}</code> — tirée {_e(a.get("fires", 0))}× ; '
-                     f'aucune règle sur cette sous-technique, seule la parente '
-                     f'<code>{_e(a.get("parent"))}</code> alerte '
-                     f'({_e(a.get("parent_alert_count", 0))} alerte(s)).</li>')
-        h.append("</ul>")
-    detected = attack.get("detected") or []
-    if detected:
-        h.append("<h3>Techniques détectées EXACTEMENT</h3><ul>")
-        for d in detected:
-            h.append(f'<li><code>{_e(d.get("mitre"))}</code> — {_e(d.get("alert_count", 0))} alerte(s), '
-                     f'MTTD {_e(d.get("mttd_secs", "—"))}</li>')
-        h.append("</ul>")
+    if attack.get("parent_approx"):
+        d.append(("h3", "Angles morts : seule la technique parente alerte"))
+        d.append(("puces", [
+            f"{a.get('mitre')}, exercée {a.get('fires', 0)} fois. Aucune règle ne vise cette sous-technique, "
+            f"seule {a.get('parent')} alerte ({_pl(int(a.get('parent_alert_count') or 0), 'alerte')})."
+            for a in attack["parent_approx"]]))
+    if attack.get("detected"):
+        d.append(("h3", "Techniques détectées"))
+        d.append(("puces", [
+            f"{x.get('mitre')}, {_pl(int(x.get('alert_count') or 0), 'alerte')}, délai de détection "
+            + (f"{x['mttd_secs']} s" if x.get("mttd_secs") is not None else "non mesuré")
+            for x in attack["detected"]]))
 
 
-def _html_custody(h, custody):
-    if not custody:
-        h.append('<p class="muted">Aucune annexe de custody (ledger non fourni).</p>')
+def _blocs_custody(d, c):
+    if not c:
+        d.append(("p", "Le journal des essais n'a pas été joint à ce rapport."))
         return
-    ok = custody.get("chain_ok")
-    integrity = ("VALIDE (chaîne SHA-256 recalculée)" if ok
-                 else f"ROMPUE — {custody.get('why') or 'intégrité non vérifiée'}")
-    rows = [("Ledger", custody.get("ledger_path")), ("Entrées", custody.get("entries")),
-            ("Algorithme", custody.get("alg") or "—"), ("Head (dernier hash)", custody.get("head") or "—"),
-            ("Intégrité", integrity)]
-    if custody.get("pubkey"):
-        rows.append(("Clé publique (Ed25519)", custody.get("pubkey")))
-    h.append('<p class="muted">Preuve d\'intégrité de l\'audit : chaîne de hachage SHA-256 du ledger '
-             "d'engagement (chaque acte chaîné au précédent). La clé publique permet une vérification "
-             "externe sans aucun secret.</p><table>")
-    for k, v in rows:
-        h.append(f"<tr><th>{_e(k)}</th><td><code>{_e(v)}</code></td></tr>")
-    h.append("</table>")
-    if custody.get("pubkey") and custody.get("ledger_path"):
-        h.append(f'<pre>forge ledger verify --ledger {_e(custody.get("ledger_path"))} '
-                 f'--pubkey {_e(custody.get("pubkey"))}</pre>')
+    d.append(("p", "Chaque action de l'audit est inscrite dans un journal dont chaque ligne scelle la "
+                   "précédente (SHA-256). Cette chaîne de custody permet à un tiers de vérifier que rien "
+                   "n'a été retiré ni modifié, sans détenir aucun secret."))
+    integrite = ("Valide, chaîne recalculée" if c.get("chain_ok")
+                 else f"ROMPUE : {c.get('why') or 'intégrité non vérifiée'}")
+    d.append(("fiche", [(k, v) for k, v in (
+        ("Intégrité", integrite),
+        ("Journal", (str(c.get("ledger_path") or ""), "code") if c.get("ledger_path") else ""),
+        ("Entrées", str(c.get("entries") if c.get("entries") is not None else "")),
+        ("Algorithme", str(c.get("alg") or "")),
+        ("Dernière empreinte", (str(c.get("head")), "code") if c.get("head") else ""),
+        ("Clé publique", (str(c.get("pubkey")), "code") if c.get("pubkey") else "")) if v]))
+    if c.get("pubkey") and c.get("ledger_path"):
+        d += [("p", "Commande de vérification :"),
+              ("pre", f"forge ledger verify --ledger {c['ledger_path']} --pubkey {c['pubkey']}")]
+
+
+# --- rendu HTML des blocs ---------------------------------------------------------------------
+
+def _cell(c):
+    """Contenu HTML d'une cellule, échappé : `texte`, `(texte, classe)` ou `(texte, classe, suite)`."""
+    if not isinstance(c, tuple):
+        return _e(c)
+    if c[1] == "code":
+        return f"<code>{_e(c[0])}</code>"
+    if c[1] in ("n", "cle"):
+        return _e(c[0])
+    return f'<span class="{c[1]}">{_e(c[0])}</span>' + (_e(c[2]) if len(c) > 2 else "")
+
+
+def _cell_attr(c):
+    return f' class="{c[1]}"' if isinstance(c, tuple) and c[1] in ("n", "cle") else ""
+
+
+def _html_fiche(rows):
+    return ('<table class="fiche"><tbody>'
+            + "".join(f'<tr><th scope="row">{_e(k)}</th><td>{_cell(v)}</td></tr>' for k, v in rows)
+            + "</tbody></table>")
+
+
+def build_html(data):
+    """Rapport d'audit HTML, document autonome (style et polices embarqués, imprimable) : page de garde,
+    résumé exécutif avec avis, sommaire, périmètre, constats numérotés (preuve, reproduction,
+    correction), limites, couverture ATT&CK, annexe d'intégrité. Tout texte dynamique est échappé,
+    les secrets sont rédigés en amont par `normalize`."""
+    norm = data if data.get("summary") else normalize(data)
+    doc = _document(norm)
+    g = doc["garde"]
+    h = ['<!doctype html><html lang="fr"><head><meta charset="utf-8">',
+         '<meta name="viewport" content="width=device-width,initial-scale=1">',
+         f'<title>Audit de sécurité, {_e(_brand_name(norm["branding"]))}</title>', _html_css(),
+         '</head><body><section class="garde">']
+    if g["logo"]:
+        h.append(f'<img class="qz" src="{_e(g["logo"])}" alt="Logo du commanditaire">')
+    h.append(f'<h1 class="cover-title">{_e(g["titre"])}</h1><p class="objet">{_e(g["objet"])}</p>')
+    # La partialité BORNE le résumé exécutif, donc elle le PRÉCÈDE : dès la page de garde.
+    if g["reserve"]:
+        h.append(f'<p class="reserve">{_e(g["reserve"])}</p>')
+    h.append(_html_fiche(g["fiche"]) + "</section>")
+    ouvert, section = False, False
+    for bloc in doc["blocs"]:
+        k = bloc[0]
+        if k in ("constat", "h2") and ouvert:
+            h.append("</article>")
+            ouvert = False
+        if k == "h2":
+            if section:
+                h.append("</section>")
+            cls = ' class="page"' if bloc[1] == "perimetre" else ""
+            h.append(f'<section id="{bloc[1]}"{cls}><h2>{_e(bloc[2])}</h2>')
+            section = True
+        elif k == "constat":
+            h.append(f'<article class="constat"><h3>{bloc[1]}&ensp;{_e(bloc[2])}</h3>')
+            ouvert = True
+        elif k in ("h3", "h4", "p", "pre"):
+            h.append(f"<{k}>{_e(bloc[1])}</{k}>")
+        elif k == "avis":
+            h.append(f'<p class="avis">{_e(bloc[1])}</p>')
+        elif k == "puces":
+            h.append("<ul>" + "".join(f"<li>{_e(x)}</li>" for x in bloc[1]) + "</ul>")
+        elif k == "fiche":
+            h.append(_html_fiche(bloc[1]))
+        elif k == "table":
+            h.append("<table><thead><tr>" + "".join(
+                f"<th{_cell_attr(c)}>{_cell(c)}</th>" for c in bloc[1]) + "</tr></thead><tbody>")
+            for row in bloc[2]:
+                h.append("<tr>" + "".join(f"<td{_cell_attr(c)}>{_cell(c)}</td>" for c in row) + "</tr>")
+            h.append("</tbody></table>")
+        elif k == "sommaire":
+            h.append('<nav class="toc"><h3>Sommaire</h3><ol>' + "".join(
+                f'<li><a href="#{x[1]}">{_e(x[2])}</a></li>' for x in doc["blocs"]
+                if x[0] == "h2") + "</ol></nav>")
+    if ouvert:
+        h.append("</article>")
+    h.append("</section></body></html>")
+    return "".join(h)
 
 
 # =============================================================================================
@@ -566,86 +762,113 @@ _RELS = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 
 
 def _xml_escape(s):
+    """Échappe pour XML et retire les caractères que XML 1.0 INTERDIT (un seul NUL venu d'une réponse
+    de la cible suffisait à rendre le .docx illisible par Word)."""
     s = "" if s is None else str(s)
+    s = re.sub("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "", s)
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def _para(text, bold=False, size=None, heading=False):
-    """Un paragraphe OOXML `<w:p>`. `bold`/`size` (demi-points) stylent le run sans styles.xml."""
-    rpr = []
-    if bold or heading:
-        rpr.append("<w:b/>")
-    if size:
-        rpr.append(f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>')
-    rpr_xml = f"<w:rPr>{''.join(rpr)}</w:rPr>" if rpr else ""
+#: Couleurs de gravité, identiques à celles de `rapport.css`.
+_DOCX_COULEURS = {"critique": "8C0D14", "elevee": "A8321A", "moyenne": "8F4A00", "faible": "23568C",
+                  "info": "444444"}
+
+#: Largeur relative des colonnes de texte (1,8 par défaut ; 1,4 pour une colonne de nombres).
+_DOCX_POIDS = {"Réf.": 1, "Gravité": 1.4, "Constat": 3, "Cible": 3, "Ce que cela veut dire": 7,
+               "Vérification": 2.6, "Raison": 3, "Attaque": 2.6, "Résultat": 7}
+
+
+def _run(text, bold=False, size=20, mono=False, color=None):
+    font = "Courier New" if mono else "Arial"
+    rpr = (f'<w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:cs="{font}"/>' + ("<w:b/>" if bold else "")
+           + (f'<w:color w:val="{color}"/>' if color else "")
+           + f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>')
     # `xml:space=preserve` conserve les espaces ; retours à la ligne -> <w:br/>.
-    parts = _xml_escape(text).split("\n")
-    runs = f'<w:r>{rpr_xml}<w:t xml:space="preserve">{parts[0]}</w:t></w:r>'
-    for seg in parts[1:]:
-        runs += f'<w:r>{rpr_xml}<w:br/><w:t xml:space="preserve">{seg}</w:t></w:r>'
-    return f"<w:p>{runs}</w:p>"
+    segs = _xml_escape(text).replace("\r\n", "\n").split("\n")
+    body = "<w:br/>".join(f'<w:t xml:space="preserve">{x}</w:t>' for x in segs)
+    return f"<w:r><w:rPr>{rpr}</w:rPr>{body}</w:r>"
+
+
+def _para(runs, before=0, after=120, level=None, page=False, box=False, right=False):
+    """Un paragraphe OOXML. `level` = niveau de plan (Word en tire son volet de navigation)."""
+    ppr = ("<w:keepNext/>" if level is not None else "") + ("<w:pageBreakBefore/>" if page else "")
+    if box:
+        ppr += ("<w:pBdr>" + "".join(f'<w:{c} w:val="single" w:sz="4" w:space="4" w:color="999999"/>'
+                                     for c in ("top", "left", "bottom", "right")) + "</w:pBdr>")
+    ppr += f'<w:spacing w:before="{before}" w:after="{after}"/>'
+    ppr += '<w:jc w:val="right"/>' if right else ""
+    ppr += f'<w:outlineLvl w:val="{level}"/>' if level is not None else ""
+    return f"<w:p><w:pPr>{ppr}</w:pPr>{runs}</w:p>"
+
+
+def _docx_cell(c, width, bold=False, color=None, filet="BBBBBB"):
+    text, cls, suite = (c + ("",))[:3] if isinstance(c, tuple) else (c, "", "")
+    runs = _run(text, bold=bold or cls in _DOCX_COULEURS, size=18 if cls != "code" else 16,
+                mono=cls == "code", color=_DOCX_COULEURS.get(cls, color))
+    if suite:
+        runs += _run(suite, size=18)
+    bord = f'<w:tcBorders><w:bottom w:val="single" w:sz="4" w:color="{filet}"/></w:tcBorders>' if filet else ""
+    return (f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>{bord}</w:tcPr>'
+            f'{_para(runs, before=50, after=50, right=cls == "n")}</w:tc>')
+
+
+def _docx_table(widths, rows_xml):
+    grid = "".join(f'<w:gridCol w:w="{w}"/>' for w in widths)
+    return ('<w:tbl><w:tblPr><w:tblW w:w="9300" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'
+            f"<w:tblGrid>{grid}</w:tblGrid>{''.join(rows_xml)}</w:tbl>" + _para("", after=60))
+
+
+def _docx_fiche(rows):
+    return _docx_table((2000, 7300), [
+        f'<w:tr><w:trPr><w:cantSplit/></w:trPr>{_docx_cell(k, 2000, color="555555", filet=None)}'
+        f"{_docx_cell(v, 7300, filet=None)}</w:tr>" for k, v in rows])
 
 
 def _docx_document_xml(norm):
-    b = norm["branding"]
-    eng = norm["engagement"]
-    summ = norm["summary"]
-    body = [_para(_brand_name(b), bold=True, size=44),
-            _para(f'Rapport d\'engagement : {eng.get("name") or "engagement"}', size=32),
-            _para(f'{(b.get("vendor") or "GuatX Forge")} · engagement #{eng.get("id")} · '
-                  f'mode {eng.get("mode") or "—"} · généré le {norm.get("generated")}'),
-            _para(b.get("confidentiality") or "Document confidentiel — diffusion restreinte au commanditaire")]
-    # PARTIALITÉ — même phrase, même place que le HTML : AVANT le résumé exécutif, qu'elle borne.
-    # C'est le livrable que le commanditaire ouvre ; il ne doit pas pouvoir se lire comme complet.
-    _partial = partiality_sentence(norm.get("runs"))
-    if _partial:
-        body.append(_para(_partial, bold=True))
-    body += [_para("Résumé exécutif", heading=True, size=28),
-             _para(_prose_counts(summ))]
-    for s in reversed(SEVERITIES):
-        body.append(_para(f"{s} : {summ['by_severity'].get(s, 0)}"))
-    body.append(_para("Findings", heading=True, size=28))
-    if not norm["findings"]:
-        body.append(_para("Aucun finding retenu."))
-    for sev, classes in group_findings(norm["findings"]):
-        body.append(_para(f"[{sev}]", bold=True))
-        for vc, items in classes:
-            body.append(_para(f"Classe : {vc}", bold=True))
-            for f in items:
-                body.append(_para(f"{f.get('title') or '(sans titre)'} — {f.get('target') or ''}", bold=True))
-                body.append(_para(f"CWE {_dash(f.get('cwe'))} · CVSS {_dash(_cvss_display(f))} · "
-                                  f"ATT&CK {_dash(f.get('mitre'))} · Statut {_dash(f.get('status'))}"))
-                if f.get("evidence"):
-                    body.append(_para(f"Evidence : {f.get('evidence')}"))
-                if f.get("poc"):
-                    body.append(_para(f"PoC : {f.get('poc')}"))
-                if f.get("fix"):
-                    body.append(_para(f"Remédiation : {f.get('fix')}"))
-    # ATT&CK
-    body.append(_para("Couverture ATT&CK", heading=True, size=28))
-    attack = norm.get("attack") or {}
-    for t in (attack.get("techniques") or []):
-        body.append(_para(f"{t.get('mitre')} — kinds {', '.join(t.get('kinds') or []) or '—'} — "
-                          f"tirs {t.get('fires', 0)}"))
-    if not (attack.get("techniques") or []):
-        body.append(_para("Aucune technique ATT&CK taggée tirée."))
-    if not attack.get("detection_source_configured"):
-        body.append(_para("Aucune source de détection configurée — matrice détecté/raté indisponible."))
-    # custody
-    body.append(_para("Annexe — chaîne de custody", heading=True, size=28))
-    c = norm.get("custody") or {}
-    if c:
-        body.append(_para(f"Ledger : {c.get('ledger_path')}"))
-        body.append(_para(f"Entrées : {c.get('entries')} · Algorithme : {c.get('alg') or '—'}"))
-        body.append(_para(f"Head : {c.get('head') or '—'}"))
-        body.append(_para(f"Intégrité : {'VALIDE' if c.get('chain_ok') else 'ROMPUE'}"))
-        if c.get("pubkey"):
-            body.append(_para(f"Clé publique (Ed25519) : {c.get('pubkey')}"))
-    else:
-        body.append(_para("Aucune annexe de custody (ledger non fourni)."))
+    """Les MÊMES blocs que le HTML, posés en OOXML. Pas de sommaire paginé (Word ne le calcule qu'à la
+    main) : les titres portent leur niveau de plan, le volet de navigation les liste."""
+    doc = _document(norm)
+    g = doc["garde"]
+    body = [_para(_run(g["titre"], bold=True, size=72), before=3200, after=240),
+            _para(_run(g["objet"], size=28), after=360)]
+    if g["reserve"]:
+        body.append(_para(_run(g["reserve"], bold=True), after=360))
+    body.append(_docx_fiche(g["fiche"]))
+    premier = True
+    for bloc in doc["blocs"]:
+        k = bloc[0]
+        if k == "h2":
+            body.append(_para(_run(bloc[2], bold=True, size=36), before=480, after=200, level=0,
+                              page=premier or bloc[1] == "perimetre"))
+            premier = False
+        elif k == "constat":
+            body.append(_para(_run(f"{bloc[1]}  {bloc[2]}", bold=True, size=26), before=360, after=120, level=1))
+        elif k == "h3":
+            body.append(_para(_run(bloc[1], bold=True, size=24), before=280, level=1))
+        elif k == "h4":
+            body.append(_para(_run(bloc[1], bold=True), before=160, after=60, level=2))
+        elif k == "avis":
+            body.append(_para(_run(bloc[1], bold=True, size=24), after=200))
+        elif k == "p":
+            body.append(_para(_run(bloc[1])))
+        elif k == "pre":
+            body.append(_para(_run(bloc[1], mono=True, size=16), box=True, after=160))
+        elif k == "puces":
+            body += [_para(_run("– " + x), after=60) for x in bloc[1]]
+        elif k == "fiche":
+            body.append(_docx_fiche(bloc[1]))
+        elif k == "table":
+            poids = [_DOCX_POIDS.get(c, 1.8) if isinstance(c, str) else 1.4 for c in bloc[1]]
+            w = [int(9300 * p / sum(poids)) for p in poids]
+            head = "".join(_docx_cell(c, x, bold=True, filet="000000") for c, x in zip(bloc[1], w))
+            body.append(_docx_table(w, [f"<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>{head}</w:tr>"] + [
+                "<w:tr><w:trPr><w:cantSplit/></w:trPr>"
+                + "".join(_docx_cell(c, x) for c, x in zip(row, w)) + "</w:tr>" for row in bloc[2]]))
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-            f'<w:body>{"".join(body)}<w:sectPr/></w:body></w:document>')
+            f'<w:body>{"".join(body)}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+            '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1361" w:header="567" '
+            'w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>')
 
 
 def build_docx(data):
@@ -693,7 +916,6 @@ def build_pdf(html):
     wp = shutil.which("weasyprint")
     if wp:
         import tempfile
-        import os
         d = tempfile.mkdtemp(prefix="forge-report-")
         try:
             p = os.path.join(d, "report.html")

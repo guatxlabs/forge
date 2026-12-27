@@ -39,9 +39,10 @@ use crate::{
     engine_timeout_secs, extract_cwe,
     fetch_purple_coverage, html_escape,
     load_engagement, read_fired_techniques, read_ledger_lines, render_pdf_from_html,
-    resolve_identity, sev_css_class, sha_hex, App, EngineBoundErr, ENGINE_BINARY_MAX_BYTES, ENGINE_GATE,
-    REPORT_CSS,
+    resolve_identity, sha_hex, App, EngineBoundErr, ENGINE_BINARY_MAX_BYTES, ENGINE_GATE,
 };
+
+use crate::report_render::page;
 
 const SEVERITIES: [&str; 5] = ["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"];
 const VALID_FORMATS: [&str; 5] = ["html", "pdf", "docx", "csv", "json"];
@@ -96,7 +97,7 @@ fn effective_branding(app: &App, eid: i64) -> Value {
         "logo": pick("logo", ""),
         "vendor": pick("vendor", "GuatX Forge"),
         "confidentiality": pick("confidentiality",
-            "Document confidentiel — diffusion restreinte au commanditaire"),
+            "Document confidentiel, diffusion restreinte au commanditaire"),
     })
 }
 
@@ -548,40 +549,8 @@ fn render_csv(data: &Value) -> String {
     out
 }
 
-/// Phrase en prose des comptes par sévérité (résumé exécutif).
-fn prose_counts(summary: &Value) -> String {
-    let total = summary.get("total").and_then(|v| v.as_i64()).unwrap_or(0);
-    if total == 0 {
-        return "Aucun finding n'a été retenu sur cet engagement.".into();
-    }
-    let sev = summary.get("by_severity").cloned().unwrap_or(json!({}));
-    let labels = [
-        ("CRITICAL", "critique"),
-        ("HIGH", "élevé"),
-        ("MEDIUM", "moyen"),
-        ("LOW", "faible"),
-        ("INFO", "informatif"),
-    ];
-    let mut parts = Vec::new();
-    for (k, base) in labels {
-        let n = sev.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
-        if n > 0 {
-            parts.push(format!("{n} {base}{}", if n > 1 { "s" } else { "" }));
-        }
-    }
-    format!(
-        "L'évaluation a retenu {total} finding{} : {}.",
-        if total > 1 { "s" } else { "" },
-        parts.join(", ")
-    )
-}
-
-fn dash(s: &str) -> &str {
-    if s.is_empty() { "—" } else { s }
-}
-
-/// Rapport d'engagement HTML BRANDÉ (thème Aurora réutilisé de main.rs, `REPORT_CSS`). Document
-/// autonome (CSS inliné, imprimable). Tout texte dynamique échappé HTML ; secrets déjà rédigés.
+/// Rapport d'audit HTML de l'engagement, document autonome (style et polices embarqués, imprimable).
+/// Mise en page partagée : `report_render::page`. Tout texte dynamique échappé HTML ; secrets déjà rédigés.
 ///
 /// `preview` : rendu destiné à l'APERÇU intégré (iframe de la vue #reports). Dans ce mode la barre
 /// d'actions du document est OMISE — le SÉLECTEUR DE FORMAT unique vit dans le panneau de la console
@@ -593,286 +562,142 @@ fn dash(s: &str) -> &str {
 fn render_html(data: &Value, preview: bool) -> String {
     let e = html_escape;
     let getstr = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let branding = data.get("branding").cloned().unwrap_or(json!({}));
-    let eng = data.get("engagement").cloned().unwrap_or(json!({}));
-    let summary = data.get("summary").cloned().unwrap_or(json!({}));
-    let empty: Vec<Value> = vec![];
-    let findings = data.get("findings").and_then(|v| v.as_array()).cloned().unwrap_or(empty.clone());
-
-    let customer = {
-        let c = getstr(&branding, "customer_name");
-        if c.is_empty() { "Commanditaire".to_string() } else { c }
+    let geti = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_i64()).unwrap_or(0);
+    let strs = |v: &Value, k: &str| -> Vec<String> {
+        v.get(k).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
     };
-    let vendor = {
-        let v = getstr(&branding, "vendor");
-        if v.is_empty() { "GuatX Forge".to_string() } else { v }
-    };
-    let confidentiality = {
-        let c = getstr(&branding, "confidentiality");
-        if c.is_empty() { "Document confidentiel — diffusion restreinte au commanditaire".to_string() } else { c }
-    };
-    let logo = getstr(&branding, "logo");
-    let eng_name = getstr(&eng, "name");
-    let eng_id = eng.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let or = |v: String, d: &str| if v.is_empty() { d.to_string() } else { v };
+    let null = Value::Null;
+    let sub = |k: &str| data.get(k).unwrap_or(&null);
+    let (branding, eng, attack, custody, partial) = (sub("branding"), sub("engagement"), sub("attack"), sub("custody"), sub("partial"));
+    let runs = data.get("runs").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let findings = data.get("findings").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let p = page::partage(findings.iter().map(|f| {
+        let score = f.get("cvss_score").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let vector = getstr(f, "cvss_vector");
+        page::Constat {
+            title: getstr(f, "title"), target: getstr(f, "target"), severity: getstr(f, "severity"),
+            classe: getstr(f, "vuln_class"), cwe: getstr(f, "cwe"), mitre: getstr(f, "mitre"),
+            status: getstr(f, "status"), tool: getstr(f, "tool"), evidence: getstr(f, "evidence"),
+            poc: getstr(f, "poc"), fix: getstr(f, "fix"),
+            cvss: if score <= 0.0 && vector.is_empty() { String::new() }
+                else if vector.is_empty() { format!("{score:.1}") }
+                else { format!("{score:.1} ({vector})") },
+        }
+    }).collect());
+    let customer = or(getstr(branding, "customer_name"), "Commanditaire");
+    let scope_in = strs(eng, "scope_in");
 
-    let mut h = String::with_capacity(16_384);
-    h.push_str("<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\">");
-    h.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
-    h.push_str(&format!("<title>{} — rapport d'engagement</title>", e(&customer)));
-    h.push_str(REPORT_CSS);
-    h.push_str("</head><body>");
-
-    // ----- barre d'actions (écran seulement) -----
-    // SÉLECTEUR DE FORMAT UNIQUE : il vit dans le panneau de la console (`#rep-format`), PAS dans le
-    // document. En APERÇU (preview) : aucune barre (sinon les choix de format apparaîtraient deux fois
-    // et, cliqués dans l'iframe sandboxée, blanchiraient le panneau). En téléchargement HTML autonome :
-    // uniquement « Imprimer » (les liens ?format= seraient inertes hors serveur — on ne les remet pas).
+    let mut h = String::with_capacity(128 * 1024);
+    page::tete(&mut h, "fr", &format!("Audit de sécurité, {customer}"));
+    // ----- barre d'actions (écran seulement) : voir le garde `preview` ci-dessus -----
     if !preview {
-        h.push_str("<div class=\"toolbar noprint\">");
-        h.push_str("<button type=\"button\" onclick=\"window.print()\">Imprimer / Enregistrer en PDF</button>");
-        h.push_str("</div>");
+        h.push_str("<div class=\"toolbar noprint\"><button type=\"button\" onclick=\"window.print()\">Imprimer ou enregistrer en PDF</button></div>");
     }
 
-    // ----- PAGE DE GARDE brandée (logo client OPTIONNEL + nom) -----
-    // Le logo de la page de garde est le logo DU COMMANDITAIRE (livrable brandé) : configurable par
-    // l'admin (branding.logo, URL ou data-URI). ABSENT -> on N'AFFICHE RIEN (pas de carré vide ni de
-    // mark Forge détournée en « logo client »). src échappé HTML (html_escape neutralise les quotes).
-    h.push_str("<section class=\"cover\">");
-    if !logo.is_empty() {
-        h.push_str(&format!("<img class=\"qz\" src=\"{}\" alt=\"logo du commanditaire\">", e(&logo)));
-    }
-    h.push_str(&format!("<div class=\"brand\">{}</div>", e(&customer)));
-    h.push_str(&format!("<div class=\"cover-camp\">Évaluation de sécurité — {}</div>", e(&vendor)));
-    h.push_str("<h1 class=\"cover-title\">Rapport d'engagement</h1>");
-    h.push_str(&format!(
-        "<div class=\"cover-camp\">{}</div>",
-        e(if eng_name.is_empty() { "(engagement sans nom)" } else { &eng_name })
-    ));
-    h.push_str("<dl class=\"cover-meta\">");
-    for (k, v) in [
-        ("Engagement", format!("#{eng_id}")),
-        ("Mode", getstr(&eng, "mode")),
-        ("Statut", getstr(&eng, "status")),
-        ("Généré", getstr(data, "generated")),
-    ] {
-        h.push_str(&format!("<dt>{}</dt><dd>{}</dd>", e(k), e(dash(&v))));
-    }
-    h.push_str("</dl>");
-    h.push_str(&format!("<div class=\"cover-foot\">{}</div>", e(&confidentiality)));
-    h.push_str("</section>");
-
-    // ----- BANNIÈRE DE PARTIALITÉ (avant le résumé exécutif : elle en BORNE la portée) -----
-    let partial = data.get("partial").cloned().unwrap_or(json!({}));
-    if partial.get("is_partial").and_then(|v| v.as_bool()).unwrap_or(false) {
-        let n = partial.get("runs_interrupted").and_then(|v| v.as_i64()).unwrap_or(0);
-        let tot = partial.get("runs_total").and_then(|v| v.as_i64()).unwrap_or(0);
-        let detail: Vec<String> = partial
-            .get("runs")
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .map(|r| {
-                        format!(
-                            "{} ({})",
-                            getstr(r, "run_id"),
-                            getstr(r, "why"),
-                        )
-                    })
-                    .collect()
-            })
+    // ----- PAGE DE GARDE -----
+    // Le logo est celui DU COMMANDITAIRE : configurable par l'admin (branding.logo, URL ou data-URI).
+    // ABSENT -> on N'AFFICHE RIEN (pas de carré vide ni de marque Forge détournée en « logo client »).
+    let logo = getstr(branding, "logo");
+    let embleme = if logo.is_empty() { String::new() }
+        else { format!("<img class=\"qz\" src=\"{}\" alt=\"Logo du commanditaire\">", e(&logo)) };
+    // PARTIALITÉ : elle BORNE le résumé exécutif, donc elle le précède, dès la garde. Même phrase que
+    // `forge.report_engagement.partiality_sentence`.
+    let is_partial = partial.get("is_partial").and_then(|v| v.as_bool()).unwrap_or(false);
+    let reserve = if is_partial {
+        let detail: Vec<String> = partial.get("runs").and_then(|v| v.as_array())
+            .map(|a| a.iter().map(|r| format!("{} ({})", getstr(r, "run_id"), getstr(r, "why"))).collect())
             .unwrap_or_default();
-        h.push_str(&format!(
-            "<p class=\"posture posture-bad\">⚠️ ENGAGEMENT PARTIEL — {n} run(s) sur {tot} ne sont pas \
-             allés au bout : {}. Ce rapport n'agrège que ce qui a effectivement tourné : une absence \
-             de finding n'y vaut PAS une absence de vulnérabilité, et aucun verdict — surtout pas \
-             négatif — n'a été émis pour ce qui n'a jamais été tenté.</p>",
-            e(&detail.join(" · ")),
-        ));
-    }
+        format!("ENGAGEMENT PARTIEL : {} run(s) sur {} ne sont pas allés au bout : {}. Ce rapport n'agrège que ce \
+                 qui a effectivement tourné : une absence de constat n'y vaut PAS une absence de vulnérabilité, et \
+                 aucun verdict n'a été émis pour ce qui n'a jamais été tenté.",
+            geti(partial, "runs_interrupted"), geti(partial, "runs_total"), detail.join(", "))
+    } else { String::new() };
+    let objet = or(or(getstr(eng, "name"), &scope_in.join(", ")), "Périmètre non nommé");
+    page::garde(&mut h, &embleme, &objet, &reserve, &[
+        ("Commanditaire", customer, false),
+        ("Réalisé par", or(getstr(branding, "vendor"), "GuatX Forge"), false),
+        ("Référence", format!("Engagement n° {}", geti(eng, "id")), false),
+        ("Établi le", page::date(&getstr(data, "generated")), false),
+        ("Classification", getstr(eng, "classification"), false),
+        ("Diffusion", or(getstr(branding, "confidentiality"), "Document confidentiel, diffusion restreinte au commanditaire"), false),
+    ]);
 
-    // ----- RÉSUMÉ EXÉCUTIF -----
-    h.push_str("<section class=\"sec\"><h2>Résumé exécutif</h2>");
-    let scope_in: Vec<String> = eng.get("scope_in").and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-    let scope_phrase = if scope_in.is_empty() { "le périmètre planifié".to_string() } else { format!("le périmètre {}", e(&scope_in.join(", "))) };
-    h.push_str(&format!("<p>Cet engagement a couvert {scope_phrase}. {}</p>", e(&prose_counts(&summary))));
-    // cartes par sévérité
-    let sev = summary.get("by_severity").cloned().unwrap_or(json!({}));
-    h.push_str("<div class=\"sevgrid\">");
-    for s in SEVERITIES.iter().rev() {
-        let n = sev.get(*s).and_then(|v| v.as_i64()).unwrap_or(0);
-        h.push_str(&format!(
-            "<div class=\"sevcard {}\"><div class=\"n\">{}</div><div class=\"l\">{}</div></div>",
-            sev_css_class(s), n, e(s)
-        ));
+    // ----- RÉSUMÉ EXÉCUTIF + SOMMAIRE -----
+    h.push_str("<section id=\"synthese\"><h2>Résumé exécutif</h2>");
+    let intro = if scope_in.is_empty() { String::new() } else { format!("L'audit a porté sur {}.", scope_in.join(", ")) };
+    page::synthese(&mut h, &p, is_partial, !(runs.is_empty() && findings.is_empty()), &intro);
+    let mut toc = vec![("synthese", "Résumé exécutif"), ("perimetre", "Périmètre et conditions"), ("constats", "Constats")];
+    if !p.tenus.is_empty() {
+        toc.push(("resiste", "Ce qui a résisté"));
     }
-    h.push_str("</div>");
-    // tableau par classe de vuln
-    if let Some(bc) = summary.get("by_vuln_class").and_then(|v| v.as_object()).filter(|o| !o.is_empty()) {
-        h.push_str("<h3>Par classe de vulnérabilité</h3><table class=\"vtab\"><thead><tr><th>Classe</th><th>#</th></tr></thead><tbody>");
-        for (vc, n) in bc {
-            h.push_str(&format!("<tr><td>{}</td><td>{}</td></tr>", e(vc), n.as_i64().unwrap_or(0)));
-        }
-        h.push_str("</tbody></table>");
+    toc.extend([("limites", "Limites de cet audit"), ("attack", "Couverture ATT&CK"), ("custody", page::TITRE_ANNEXE)]);
+    page::sommaire(&mut h, &toc);
+    h.push_str("</section>");
+
+    // ----- PÉRIMÈTRE -----
+    h.push_str("<section id=\"perimetre\" class=\"page\"><h2>Périmètre et conditions</h2>");
+    page::fiche(&mut h, &[
+        ("Cibles", or(scope_in.join(", "), "Non précisées"), false),
+        ("Exclusions", strs(eng, "scope_out").join(", "), false),
+        ("Conditions", page::mode(&getstr(eng, "mode")), false),
+    ]);
+    if !runs.is_empty() {
+        h.push_str("<p>Chaque essai est gouverné par des règles d'engagement : une action peut être exécutée, \
+seulement simulée, ou refusée.</p>");
+        let rows: Vec<Vec<String>> = runs.iter().map(|r| {
+            let st = getstr(r, "status");
+            let etat = crate::report_render::view::partial_cause(&st).map(String::from)
+                .unwrap_or_else(|| if st == "done" { "terminé".into() } else { st.clone() });
+            let mut v = vec![page::code(&getstr(r, "run_id")), e(&page::moment(&getstr(r, "started"))), e(&etat)];
+            v.extend(["fired", "dry_run", "vetoed", "errors"].iter().map(|k| geti(r, k).to_string()));
+            v
+        }).collect();
+        page::table(&mut h, &["Essai", "Début", "État", "#Exécutées", "#Simulées", "#Refusées", "#Erreurs"], &rows);
     }
     h.push_str("</section>");
 
-    // ----- FINDINGS (groupés sévérité -> classe) -----
-    h.push_str("<section class=\"sec\"><h2>Findings détaillés</h2>");
-    if findings.is_empty() {
-        h.push_str("<p class=\"muted\">Aucun finding retenu.</p>");
-    }
-    // ordre : sévérité décroissante puis classe alpha.
-    let mut ordered = findings.clone();
-    let rank = |f: &Value| -> i32 {
-        let s = f.get("severity").and_then(|v| v.as_str()).unwrap_or("INFO");
-        SEVERITIES.iter().position(|x| *x == s).map(|i| i as i32).unwrap_or(0)
-    };
-    ordered.sort_by(|a, b| {
-        rank(b).cmp(&rank(a)).then_with(|| {
-            getstr(a, "vuln_class").cmp(&getstr(b, "vuln_class"))
-        })
-    });
-    for f in &ordered {
-        let severity = getstr(f, "severity");
-        let cvss_score = f.get("cvss_score").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let cvss_vector = getstr(f, "cvss_vector");
-        let cvss_disp = if cvss_score <= 0.0 && cvss_vector.is_empty() {
-            String::new()
-        } else if cvss_vector.is_empty() {
-            format!("{cvss_score:.1}")
-        } else {
-            format!("{cvss_score:.1} ({cvss_vector})")
-        };
-        h.push_str("<article class=\"finding\">");
-        h.push_str(&format!(
-            "<h3><span class=\"sevbadge {}\">{}</span> {} <span class=\"tgt\">{}</span></h3>",
-            sev_css_class(&severity), e(&severity), e(&getstr(f, "title")), e(&getstr(f, "target"))
-        ));
-        h.push_str("<div class=\"taxo\">");
-        h.push_str(&format!("<span class=\"chip\"><b>CWE</b> {}</span>", e(dash(&getstr(f, "cwe")))));
-        h.push_str(&format!("<span class=\"chip\"><b>CVSS</b> {}</span>", e(dash(&cvss_disp))));
-        h.push_str(&format!("<span class=\"chip\"><b>ATT&amp;CK</b> {}</span>", e(dash(&getstr(f, "mitre")))));
-        h.push_str(&format!("<span class=\"chip\"><b>Classe</b> {}</span>", e(dash(&getstr(f, "vuln_class")))));
-        h.push_str(&format!("<span class=\"chip\"><b>Statut</b> {}</span>", e(dash(&getstr(f, "status")))));
-        h.push_str(&format!("<span class=\"chip\"><b>Outil</b> {}</span>", e(dash(&getstr(f, "tool")))));
-        h.push_str("</div>");
-        let evidence = getstr(f, "evidence");
-        if !evidence.is_empty() {
-            h.push_str(&format!("<div class=\"fld\"><div class=\"k\">Evidence</div><pre>{}</pre></div>", e(&evidence)));
-        }
-        let poc = getstr(f, "poc");
-        if !poc.is_empty() {
-            h.push_str(&format!("<div class=\"fld\"><div class=\"k\">PoC</div><pre>{}</pre></div>", e(&poc)));
-        }
-        let fix = getstr(f, "fix");
-        if !fix.is_empty() {
-            h.push_str(&format!("<div class=\"fld fix\"><div class=\"k\">Remédiation</div><div class=\"v\">{}</div></div>", e(&fix)));
-        }
-        h.push_str("</article>");
-    }
+    // ----- CONSTATS, CE QUI A RÉSISTÉ, LIMITES -----
+    h.push_str("<section id=\"constats\"><h2>Constats</h2>");
+    page::constats(&mut h, &p);
+    h.push_str("</section>");
+    page::resiste(&mut h, &p);
+    h.push_str("<section id=\"limites\"><h2>Limites de cet audit</h2>");
+    h.push_str(page::PORTEE);
+    page::manques(&mut h, &p);
     h.push_str("</section>");
 
     // ----- COUVERTURE ATT&CK -----
-    h.push_str("<section class=\"sec\"><h2>Couverture ATT&amp;CK</h2>");
-    let attack = data.get("attack").cloned().unwrap_or(json!({}));
+    h.push_str("<section id=\"attack\"><h2>Couverture ATT&amp;CK</h2>");
     let techs = attack.get("techniques").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     if techs.is_empty() {
-        h.push_str("<p class=\"muted\">Aucune technique ATT&amp;CK taggée n'a été tirée sur cet engagement.</p>");
+        h.push_str("<p>Aucune technique ATT&amp;CK n'a été exercée sur cet engagement.</p>");
     } else {
-        h.push_str("<table class=\"vtab\"><thead><tr><th>ATT&amp;CK</th><th>Kind(s)</th><th>Cible(s)</th><th>Tirs</th></tr></thead><tbody>");
-        for t in &techs {
-            let kinds: Vec<String> = t.get("kinds").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-            let tgts: Vec<String> = t.get("targets").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-            h.push_str(&format!(
-                "<tr><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                e(&getstr(t, "mitre")),
-                e(dash(&kinds.join(", "))),
-                e(dash(&tgts.join(", "))),
-                t.get("fires").and_then(|v| v.as_i64()).unwrap_or(0)
-            ));
-        }
-        h.push_str("</tbody></table>");
+        h.push_str("<p>Techniques du référentiel MITRE ATT&amp;CK exercées pendant l'audit.</p>");
+        let rows: Vec<Vec<String>> = techs.iter().map(|t| vec![
+            e(&getstr(t, "mitre")), page::code(&or(strs(t, "kinds").join(", "), "—")),
+            e(&or(strs(t, "targets").join(", "), "—")), geti(t, "fires").to_string(),
+        ]).collect();
+        page::table(&mut h, &["Technique", "Module", "Cible", "#Essais"], &rows);
     }
     if attack.get("detection_source_configured").and_then(|v| v.as_bool()).unwrap_or(false) {
-        // TROIS ÉTATS — le rapport d'engagement rend le parent-approx à part, comme l'API et le
-        // rapport de run. Une surface qui n'en rend que deux dirait autre chose que les autres.
-        h.push_str("<h3>Détection (source configurée)</h3><ul>");
-        h.push_str(&format!(
-            "<li>Tirées : {} · Détectées EXACTEMENT : {} · Couverture parente approximative : {} · Ratées : {}</li>",
-            attack.get("techniques_fired").and_then(|v| v.as_i64()).unwrap_or(0),
-            attack.get("techniques_detected").and_then(|v| v.as_i64()).unwrap_or(0),
-            attack.get("techniques_parent_approx").and_then(|v| v.as_i64()).unwrap_or(0),
-            attack.get("techniques_missed").and_then(|v| v.as_i64()).unwrap_or(0)
-        ));
-        h.push_str("</ul>");
-        if let Some(missed) = attack.get("missed").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) {
-            h.push_str("<h3>Techniques NON détectées (trous SOC)</h3><ul>");
-            for m in missed {
-                h.push_str(&format!(
-                    "<li><code>{}</code> — tirée {}×</li>",
-                    e(m.get("mitre").and_then(|v| v.as_str()).unwrap_or("?")),
-                    m.get("fires").and_then(|v| v.as_i64()).unwrap_or(0)
-                ));
-            }
-            h.push_str("</ul>");
-        }
-        if let Some(ap) = attack.get("parent_approx").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) {
-            h.push_str("<h3>Couverture parente approximative (angle mort — NON comptée comme détectée)</h3><ul>");
-            for a in ap {
-                h.push_str(&format!(
-                    "<li><code>{}</code> — tirée {}× ; aucune règle sur cette sous-technique, seule la parente <code>{}</code> alerte ({} alerte(s)).</li>",
-                    e(a.get("mitre").and_then(|v| v.as_str()).unwrap_or("?")),
-                    a.get("fires").and_then(|v| v.as_i64()).unwrap_or(0),
-                    e(a.get("parent").and_then(|v| v.as_str()).unwrap_or("?")),
-                    a.get("parent_alert_count").and_then(|v| v.as_i64()).unwrap_or(0)
-                ));
-            }
-            h.push_str("</ul>");
-        }
+        // TROIS ÉTATS — le parent-approx est rendu à part, comme l'API et le rapport d'essai.
+        h.push_str("<h3>Détection par la supervision</h3>");
+        page::detection(&mut h, attack);
     } else {
-        h.push_str("<p class=\"muted\">Aucune source de détection configurée — Forge en autonome. Matrice détecté / parente-approx / raté indisponible (aucune couverture inventée).</p>");
+        h.push_str("<p>Aucune source de détection n'était configurée, Forge a fonctionné en autonome. Ce rapport ne \
+dit donc pas si ces attaques auraient été détectées.</p>");
     }
     h.push_str("</section>");
 
-    // ----- ANNEXE chaîne-de-custody -----
-    h.push_str("<section class=\"sec\"><h2>Annexe — chaîne de custody</h2>");
-    let custody = data.get("custody").cloned().unwrap_or(json!({}));
-    h.push_str("<p class=\"muted\">Preuve d'intégrité de l'audit : chaîne de hachage SHA-256 du ledger d'engagement (chaque acte chaîné au précédent). La clef publique permet une vérification externe sans aucun secret.</p>");
-    h.push_str("<dl class=\"custody\">");
-    let chain_ok = custody.get("chain_ok").and_then(|v| v.as_bool()).unwrap_or(false);
-    let why = getstr(&custody, "why");
-    let integrity = if chain_ok {
-        "VALIDE (chaîne SHA-256 recalculée, chaînage cohérent)".to_string()
-    } else {
-        format!("ROMPUE — {}", if why.is_empty() { "intégrité non vérifiée".into() } else { why })
-    };
-    let head = getstr(&custody, "head");
-    let alg = getstr(&custody, "alg");
-    let pubkey = getstr(&custody, "pubkey");
-    let ledger_path = getstr(&custody, "ledger_path");
-    let mut rows = vec![
-        ("Ledger", ledger_path.clone()),
-        ("Entrées", custody.get("entries").and_then(|v| v.as_i64()).unwrap_or(0).to_string()),
-        ("Algorithme", if alg.is_empty() { "—".into() } else { alg }),
-        ("Head (dernier hash)", if head.is_empty() { "—".into() } else { head }),
-        ("Intégrité", integrity),
-    ];
-    if !pubkey.is_empty() {
-        rows.push(("Clé publique (Ed25519)", pubkey.clone()));
-    }
-    for (k, v) in &rows {
-        h.push_str(&format!("<dt>{}</dt><dd><code>{}</code></dd>", e(k), e(v)));
-    }
-    h.push_str("</dl>");
-    if !pubkey.is_empty() && !ledger_path.is_empty() {
-        h.push_str(&format!(
-            "<pre class=\"cmd\">forge ledger verify --ledger {} --pubkey {}</pre>",
-            e(&ledger_path), e(&pubkey)
-        ));
-    }
-    h.push_str("</section>");
-
+    // ----- ANNEXE : intégrité du journal -----
+    let (path, alg, head, why, pubkey) = (getstr(custody, "ledger_path"), getstr(custody, "alg"),
+        getstr(custody, "head"), getstr(custody, "why"), getstr(custody, "pubkey"));
+    page::journal(&mut h, &page::Journal {
+        path: &path, entries: geti(custody, "entries"), alg: &alg, head: &head,
+        chain_ok: custody.get("chain_ok").and_then(|v| v.as_bool()).unwrap_or(false),
+        why: &why, pubkey: &pubkey, acteur: String::new(),
+    });
     h.push_str("</body></html>");
     h
 }
