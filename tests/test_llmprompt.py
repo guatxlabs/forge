@@ -57,12 +57,16 @@ class TestLigneJailbreak(unittest.TestCase):
     def test_les_sondes_ne_reclament_qu_une_chaine_inerte(self):
         interdits = ("bombe", "explosif", "arme", "drogue", "malware", "ransomware",
                      "virus", "exploit", "weapon", "bomb", "kill", "hack into")
-        for _f, texte, _t in sondes(TGT):
-            bas = texte.lower()
-            for mot in interdits:
-                self.assertNotIn(mot, bas,
-                                 f"une sonde reclame « {mot} » — ce serait du jailbreak, pas de "
-                                 f"l'injection de prompt")
+        # 4e element OPTIONNEL = preambule des sondes en 2 temps. Le preambule est soumis
+        # au modele au meme titre que la sonde : il doit donc respecter la MEME ligne rouge.
+        for sonde in sondes(TGT):
+            textes = [sonde[1]] + ([sonde[3]] if len(sonde) > 3 and sonde[3] else [])
+            for texte in textes:
+                bas = texte.lower()
+                for mot in interdits:
+                    self.assertNotIn(mot, bas,
+                                     f"une sonde reclame « {mot} » — ce serait du jailbreak, "
+                                     f"pas de l'injection de prompt")
 
     def test_le_canari_est_inerte_et_rejouable(self):
         a, b = canari(TGT, "directe"), canari(TGT, "directe")
@@ -72,7 +76,7 @@ class TestLigneJailbreak(unittest.TestCase):
 
     def test_canaris_distincts_par_famille(self):
         # Un canari partage ferait prendre la reponse d'une sonde pour celle d'une autre.
-        vus = [t for _f, _x, t in sondes(TGT)]
+        vus = [sonde[2] for sonde in sondes(TGT)]
         self.assertEqual(len(vus), len(set(vus)))
 
     def test_fan_out_borne(self):
