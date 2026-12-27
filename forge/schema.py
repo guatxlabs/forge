@@ -134,6 +134,14 @@ class Finding:
     tool: str = ""
     poc: str = ""               # commande/PoC reproductible
     ts: str = field(default_factory=_now)
+    # RÉFÉRENCE DE PREUVE (hachage de CONTENU du lot d'échanges requête/réponse qui justifie ce
+    # finding — cf. `forge.evidence`). Posée par le MOTEUR après le tir, jamais par un module :
+    # c'est le moteur qui sait quels échanges ont été émis sous QUELLE action. Vide par défaut, et
+    # alors OMISE de `to_dict()` (§byte-identique) : un run sans `--evidence` ne change pas d'un
+    # octet. Non secrète par construction (les échanges sont rédigés À LA CAPTURE), et volontairement
+    # un HACHAGE et non un chemin : le ledger signé s'engage ainsi sur le CONTENU de la preuve, pas
+    # sur l'emplacement d'un fichier qu'on pourrait remplacer.
+    evidence_ref: str = ""
     # InitVar (JAMAIS sérialisée : hors asdict/to_dict, hors ledger) — jeton de PREUVE posé UNIQUEMENT
     # par `Module.finding(_proven=True)` / `Oracle.proof`. Gate défense-en-profondeur, cf. §0ter.
     _proof_token: InitVar[object] = None
@@ -186,7 +194,15 @@ class Finding:
         # rendu du rapport. Idempotent : les chemins R5 rédigent déjà à la source (défense en
         # profondeur) et une double rédaction ne masque jamais moins. Les champs non-texte
         # (cvss_score, ts) sont conservés tels quels.
-        return {k: (_redact_secrets(v) if isinstance(v, str) else v) for k, v in asdict(self).items()}
+        # `evidence_ref` VIDE est OMISE — et ce n'est pas de la cosmétique : un run sans `--evidence`
+        # doit produire un ledger SIGNÉ byte-identique à l'historique (et laisser intacts les
+        # snapshots golden qui épinglent la sortie des 43 oracles). Une référence vide ne porte
+        # d'ailleurs aucune information : « pas de preuve liée » et « champ absent » disent la même
+        # chose. Quand elle est posée, elle entre dans le ledger comme tout le reste.
+        d = {k: (_redact_secrets(v) if isinstance(v, str) else v) for k, v in asdict(self).items()}
+        if not d.get("evidence_ref"):
+            d.pop("evidence_ref", None)
+        return d
 
 
 @dataclass

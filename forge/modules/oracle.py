@@ -31,6 +31,7 @@ from .. import blindness as _blind
 from .. import pin as _pin
 from .. import session as _session
 from .. import throttle as _throttle
+from .. import evidence as _evidence
 
 _MAX_REDIRECTS = 5               # borne du suivi de redirection scope-checké opt-in (anti-boucle)
 # Prélèvement BORNÉ du corps d'une réponse d'ERREUR, à des fins de CLASSIFICATION UNIQUEMENT (jamais
@@ -528,8 +529,18 @@ class Oracle(Module):
             req_headers = dict(caller_headers)
             # `anon_role` : sonde DÉCLARÉE anonyme -> AUCUNE fusion, à AUCUN saut (une redirection ne
             # doit pas ré-authentifier une sonde de contrôle en cours de route).
+            # NOMS DES EN-TÊTES GOUVERNÉS : retenus pour la PREUVE. `forge.evidence` masque la valeur
+            # de tout en-tête qu'il sait secret, mais une liste de noms figée ne sait pas nommer
+            # `X-CSRF` ou `X-Session-Token` — or `Session` accepte N'IMPORTE QUEL nom et
+            # `scope.example.json` documente justement `"headers": {"X-CSRF": …}`. Le store, LUI, sait
+            # exactement ce qu'il a injecté : on le lui demande, et c'est une source EXACTE là où le
+            # reste est heuristique. (Défaut BLOQUANT trouvé en vérification adverse : ces en-têtes
+            # partaient en clair dans le fichier de preuves, y compris sur `access_control.idor`.)
+            gov_names: tuple = ()
             if store is not None and not anon_role:  # scope-guard PAR-URL : {} si url courante hors-scope
-                for k, v in store.headers_for(cur_url).items():
+                gov = store.headers_for(cur_url)
+                gov_names = tuple(gov)
+                for k, v in gov.items():
                     req_headers.setdefault(k, v)     # les en-têtes explicites de l'appelant priment
             # EN-TÊTES IMPOSÉS PAR LE PROGRAMME : appliqués à CHAQUE saut in-scope, sonde anonyme
             # comprise, et ils PRIMENT (remplacement insensible à la casse) — cf. `Scope.required_headers`.
@@ -564,6 +575,16 @@ class Oracle(Module):
                         # CHOKEPOINT : la réponse ENTRE dans l'oracle -> témoin de cécité (no-op hors
                         # contexte). Un 200 « Just a moment… » est un DÉFI, pas du contenu.
                         _witness(st_ok, body_ok, r.headers, cur_url, store)
+                        # CHOKEPOINT DE PREUVE (no-op hors `--evidence`) : l'échange qui vient
+                        # d'avoir lieu est enregistré. On passe `req_headers` — les en-têtes
+                        # RÉELLEMENT ÉMIS, matériel de session gouverné fusionné compris : c'est la
+                        # requête telle qu'elle est PARTIE qu'un triager doit pouvoir lire. C'est
+                        # précisément pour cela que `forge.evidence` écrase les en-têtes secrets PAR
+                        # LA CLEF avant de hacher ou d'écrire : la preuve montre QU'une session était
+                        # portée, jamais LAQUELLE.
+                        _evidence.record(cur_method, cur_url, st_ok, req_headers=req_headers,
+                                         req_body=cur_payload, resp_headers=r.headers,
+                                         resp_body=body_ok, secret_names=gov_names)
                         return st_ok, body_ok, r.headers
                 except urllib.error.HTTPError as he:
                     e = he
@@ -606,6 +627,16 @@ class Oracle(Module):
                             else:
                                 _pin.bind(nxt, safe_ip)  # épingle l'hôte dérivé -> connexion PAR-IP au tour suivant
                     if follow:
+                        # CHOKEPOINT DE PREUVE — le SAUT est enregistré AVANT d'être suivi. Sans cela
+                        # seule la réponse FINALE entrait dans la preuve, et la chaîne disparaissait :
+                        # or la chaîne EST la preuve pour un open-redirect, un `ssrf.redirect_loop` ou
+                        # un cache-poison. Le `Location` vit dans `resp_headers` (il n'est pas classé
+                        # secret, précisément pour rester lisible). Corps laissé vide : on ne prélève
+                        # pas le flux d'un saut qu'on va suivre.
+                        _evidence.record(cur_method, cur_url, e.code, req_headers=req_headers,
+                                         req_body=cur_payload,
+                                         resp_headers=getattr(e, "headers", None),
+                                         resp_body="", secret_names=gov_names)
                         if e.code not in (307, 308):     # 301/302/303 -> GET sans corps (convention)
                             cur_method, cur_payload = "GET", None
                         cur_url = nxt
@@ -618,8 +649,17 @@ class Oracle(Module):
             # l'interstitiel de défi — puis on rend le corps VIDE comme avant. Le corps prélevé ne
             # sort JAMAIS d'ici : contrat public de `_http` inchangé, byte pour byte.
             err_headers = getattr(e, "headers", None)
+            # PRÉLÈVEMENT UNIQUE : le flux d'une `HTTPError` ne se relit pas. Le témoin de cécité ET
+            # la preuve ont tous deux besoin de ce corps -> on le prélève UNE fois dans une variable.
+            # (Appeler `_peek_error_body` deux fois rendrait '' au second, donc une preuve amputée.)
             err_body = _peek_error_body(e, maxlen if error_body else None)
             _witness(e.code, err_body, err_headers, cur_url, store)
+            # Une réponse d'ERREUR est souvent LA preuve (403 vs 200 d'un différentiel, 500 d'un
+            # `ssti.errors`, 3xx d'un open-redirect) : on l'enregistre comme un succès. Le contrat
+            # public de `_http` reste inchangé — le corps prélevé ne sort toujours pas d'ici.
+            _evidence.record(cur_method, cur_url, e.code, req_headers=req_headers,
+                             req_body=cur_payload, resp_headers=err_headers, resp_body=err_body,
+                             secret_names=gov_names)
             # pas de suivi (défaut, hors-scope, sans scope lié, ou budget épuisé) : réponse telle quelle.
             try:
                 return e.code, (err_body if error_body else ""), e.headers

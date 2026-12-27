@@ -141,6 +141,16 @@ def normalize(data):
     """Renvoie une copie NORMALISÉE et RÉDIGÉE du dict d'entrée : findings redigés, summary (re)calculé,
     horodatage `generated` posé si absent. C'est cette structure qui alimente tous les formats."""
     data = dict(data or {})
+    # MAGASIN DE PREUVES : `evidence_path` (un chemin) est relu en `evidence` ({réf: [échanges]}).
+    # Optionnel et SANS effet si absent — un rapport d'un run sans `--evidence` est inchangé.
+    # `evidence.load` est tolérant ligne à ligne et rend {} sur un fichier absent.
+    # ⚠️ APRÈS la copie `dict(data)` : muter le dict de l'APPELANT serait un effet de bord (premier
+    # jet de ce lot, corrigé). Et la clef doit être recopiée dans `out` ci-dessous — voir le
+    # commentaire du bloc « partialité » : `normalize()` reconstruit `out` depuis une LISTE FERMÉE
+    # de clefs, et c'est exactement par là que `partial` avait déjà été JETÉ en silence.
+    if data.get("evidence_path") and not data.get("evidence"):
+        from . import evidence as _ev
+        data["evidence"] = _ev.load(str(data["evidence_path"]))
     findings = [redact_finding(f) for f in (data.get("findings") or [])]
     runs = [{k: (redact_secrets(v) if isinstance(v, str) else v) for k, v in (r or {}).items()}
             for r in (data.get("runs") or [])]
@@ -152,6 +162,9 @@ def normalize(data):
         "runs": runs,
         "attack": dict(data.get("attack") or {}),
         "custody": dict(data.get("custody") or {}),
+        # LISTE FERMÉE : sans cette ligne, le magasin relu juste au-dessus serait jeté ici et
+        # `build_html` n'afficherait JAMAIS d'échange. Le défaut a été commis puis mesuré.
+        "evidence": dict(data.get("evidence") or {}),
     }
     out["summary"] = summarize(findings)
     return out
@@ -339,6 +352,54 @@ def _e(s):
     s = "" if s is None else str(s)
     return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             .replace('"', "&quot;").replace("'", "&#39;"))
+
+
+def http_block(ex):
+    """Rend UN échange sous la forme brute d'un échange HTTP — la forme qu'un triager lit et qu'on
+    colle dans un rapport. `ex` est le dict relu de `evidence.load`.
+
+    Pas de reconstruction créative : on n'affiche que ce qui a été capturé, et une troncature est
+    DITE à l'endroit où elle a eu lieu. Les secrets sont déjà rédigés (à la capture) ; ce rendu
+    n'ajoute AUCUNE rédaction et n'en retire aucune."""
+    cut = set(ex.get("truncated") or ())
+
+    def _dit(prefixe):
+        """Les marqueurs de `evidence.build` sont QUALIFIÉS (`req_headers:count`, `resp_body_raw`) :
+        chaque plafond a le sien, pour qu'on sache LEQUEL a joué. Un test d'appartenance exacte ne
+        les voit donc plus — défaut introduit en corrigeant les bornes, et attrapé par mutation :
+        le rapport avait cessé de déclarer la moindre troncature d'en-têtes. On compare par PRÉFIXE,
+        et on rend les qualificatifs pour les afficher."""
+        marks = sorted({m.split(":", 1)[1] if ":" in m else "brut" if m.endswith("_raw")
+                        else "plafond"
+                        for m in cut
+                        if m == prefixe or m.startswith(prefixe + ":") or m == prefixe + "_raw"})
+        return "+".join(marks)
+
+    url_mark = _dit("url")
+    out = [f"> {ex.get('method', '?')} {ex.get('url', '?')}"
+           + (f"   [URL TRONQUÉE: {url_mark}]" if url_mark else "")]
+    for k, v in (ex.get("req_headers") or ()):
+        out.append(f"> {k}: {v}")
+    if _dit("req_headers"):
+        out.append(f"> [EN-TÊTES DE REQUÊTE TRONQUÉS: {_dit('req_headers')}]")
+    if ex.get("req_body"):
+        out.append(">")
+        out.append("> " + ex["req_body"].replace("\n", "\n> "))
+        if _dit("req_body"):
+            out.append(f"> [CORPS DE REQUÊTE TRONQUÉ: {_dit('req_body')}]")
+    st = ex.get("status")
+    out.append("")
+    out.append(f"< HTTP {st if st is not None else '(aucune réponse)'}")
+    for k, v in (ex.get("resp_headers") or ()):
+        out.append(f"< {k}: {v}")
+    if _dit("resp_headers"):
+        out.append(f"< [EN-TÊTES DE RÉPONSE TRONQUÉS: {_dit('resp_headers')}]")
+    if ex.get("resp_body"):
+        out.append("<")
+        out.append("< " + ex["resp_body"].replace("\n", "\n< "))
+        if _dit("resp_body"):
+            out.append(f"< [CORPS DE RÉPONSE TRONQUÉ: {_dit('resp_body')}]")
+    return "\n".join(out)
 
 
 # =============================================================================================
@@ -552,7 +613,7 @@ def _document(norm):
             d.append(("p", _pl(infos, "constat d'information figure", "constats d'information figurent")
                       + " à la suite, sans être repris dans ce tableau."))
     for n, f in numerotes:
-        _bloc_constat(d, n, f)
+        _bloc_constat(d, n, f, norm.get("evidence") or {})
 
     # ---- ce qui a tenu / limites ----
     if tenus:
@@ -578,7 +639,7 @@ def _document(norm):
     return {"garde": garde, "blocs": d}
 
 
-def _bloc_constat(d, numero, f):
+def _bloc_constat(d, numero, f, evidence):
     sev = _norm_sev(f)
     cvss = _cvss_display(f)
     vc, cwe = _vuln_class(f), str(f.get("cwe") or "")
@@ -595,7 +656,13 @@ def _bloc_constat(d, numero, f):
         d += [("h4", "Preuve"), ("pre", str(f["evidence"]))]
     if f.get("poc"):
         d += [("h4", "Reproduction"), ("pre", str(f["poc"]))]
-    if not (f.get("evidence") or f.get("poc")) and sev != "INFO":
+    # ÉCHANGES DE PREUVE — seulement si le rapport a reçu le magasin (cf. `normalize`). Jamais
+    # repliés : un bloc `<details>` fermé DISPARAÎT à l'impression, donc du PDF remis au client.
+    exs = evidence.get(f.get("evidence_ref") or "") or []
+    if exs:
+        d.append(("h4", f"Échanges de preuve ({len(exs)}), référence {str(f.get('evidence_ref'))[:12]}"))
+        d += [("pre", http_block(ex)) for ex in exs]
+    if not (f.get("evidence") or f.get("poc") or exs) and sev != "INFO":
         d.append(("p", "Aucune preuve n'est enregistrée pour ce constat : il reste à confirmer."))
     if f.get("fix"):
         d += [("h4", "Correction"), ("p", str(f["fix"]))]

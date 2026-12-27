@@ -35,6 +35,8 @@ from .. import purple
 from .. import console_client
 from .. import workflows
 from .. import runner
+from .. import evidence
+from .. import report_engagement
 from .. import retest
 from .. import techniques
 from .. import preflight as _preflight
@@ -134,6 +136,42 @@ def _register_toolspecs(args):
 #: 1/MIN_RUN_RATE secondes et le run cesse d'avancer : `--run-rate 1e-9` repoussait la 2e requête de
 #: ~32 ans dans un sommeil non interruptible. Un frein qui immobilise n'est pas un frein.
 MIN_RUN_RATE = 0.01
+
+
+def _evidence_store(args, say=None):
+    """`--evidence CHEMIN` : ouvre le magasin de preuves, ou rend None (DÉFAUT).
+
+    POURQUOI CE MAGASIN. Un finding dont l'impact n'est pas DÉMONTRÉ ne convainc pas un triager, même
+    quand la détection est juste. Un `Finding` ne portait jusqu'ici qu'`evidence`, une
+    citation que l'oracle rédige lui-même, et `poc`, une commande à rejouer. Ce qu'un triager réclame
+    est l'ÉCHANGE : la requête telle que forge l'a COMPOSÉE, la réponse telle qu'elle est revenue.
+    ⚠️ « Composée », pas « partie » : `Host`, `User-Agent`, `Content-Length` et `Content-Type` sont
+    ajoutés par urllib AU TRANSPORT, après le chokepoint, donc ils ne sont pas dans la preuve. La
+    première version de cette ligne disait « telle qu'elle est partie » — surestimé.
+
+    POURQUOI OPT-IN, et non actif par défaut. Trois raisons, dans cet ordre :
+      1. un run par défaut reste BYTE-IDENTIQUE — rien capturé, et pas une clef de plus dans le ledger
+         signé (`Finding.to_dict` omet `evidence_ref` quand il est vide) ;
+      2. capturer écrit sur le disque des corps de réponse d'une cible tierce. Ce n'est pas anodin :
+         c'est à l'opérateur de le décider pour un engagement donné, pas à un défaut de l'outil ;
+      3. le coût est réel mais borné (cf. les plafonds de `forge.evidence`), et il ne se paie que
+         quand la preuve servira.
+
+    Le chemin est ouvert en APPEND : relancer une campagne sur le même fichier ACCUMULE les preuves
+    au lieu de les écraser. Les lots étant adressés par leur contenu, un lot déjà présent n'est pas
+    réécrit — la relance ne duplique donc pas la preuve d'un finding reproduit à l'identique.
+    ⚠️ Vrai depuis que `Store.__init__` RELIT les références déjà présentes dans le fichier : tant
+    que `_seen` n'existait que par instance, cette phrase était fausse d'un run à l'autre, et c'est
+    la vérification adverse qui l'a mesuré (2 lignes pour un lot identique)."""
+    path = getattr(args, "evidence", None)
+    if not path:
+        return None
+    store = evidence.Store(path)
+    if say:
+        say(f"[preuve] échanges liés aux findings -> {path} "
+            f"(secrets rédigés à la capture ; corps bornés à {evidence.MAX_BODY} o, "
+            f"{evidence.MAX_EXCHANGES} échanges/action)")
+    return store
 
 
 def _apply_run_rate(args, scope, say=None):
@@ -365,7 +403,8 @@ def cmd_run(args):
     stop = _make_stop(args, lambda line: print(line, flush=True))
     _preflight_gate(args, scope, ledger, lambda m: print(m, flush=True))
     engine = Engine(scope, ledger=ledger, mode=args.mode, memory=memory, durations=durations,
-                    stop=stop.reason, remaining=_remaining_hook(stop))
+                    stop=stop.reason, remaining=_remaining_hook(stop),
+                    evidence=_evidence_store(args, say=lambda m: print(m, flush=True)))
     if args.arm:
         engine.arm(f"forge run --arm ({args.reason or 'cli'})")
     for ap in (args.approve or []):
@@ -449,7 +488,8 @@ def cmd_campaign(args):
     stop = _make_stop(args, _progress)
     _preflight_gate(args, scope, ledger, _progress)
     engine = Engine(scope, ledger=ledger, mode=args.mode, memory=memory, progress=_progress,
-                    durations=durations, stop=stop.reason, remaining=_remaining_hook(stop))
+                    durations=durations, stop=stop.reason, remaining=_remaining_hook(stop),
+                    evidence=_evidence_store(args, say=_progress))
     if args.arm:
         engine.arm(f"forge campaign --arm ({args.reason or 'cli'})")
     for ap in (args.approve or []):
@@ -767,7 +807,8 @@ def cmd_retest(args):
     _progress = _say
     stop = _make_stop(args, _progress)
     engine = Engine(scope, ledger=ledger, mode=args.mode, memory=memory, progress=_progress,
-                    durations=durations, stop=stop.reason, remaining=_remaining_hook(stop))
+                    durations=durations, stop=stop.reason, remaining=_remaining_hook(stop),
+                    evidence=_evidence_store(args, say=_progress))
     if args.arm:
         engine.arm(f"forge retest --arm ({args.reason or 'cli'})")
     for ap in (args.approve or []):
@@ -803,3 +844,84 @@ def cmd_retest(args):
             with contextlib.redirect_stdout(_chan):
                 _render(args, engine, interruption, durations, ledger, ledger_note="forge retest end")
     return _retest_exit(rows, new_rows)
+
+
+# ======================================================================================
+#  forge evidence — LIRE les preuves capturées (et les VÉRIFIER)
+# ======================================================================================
+def cmd_evidence(args):
+    """Rend les échanges de preuve sous forme d'échange HTTP brut — la forme qu'on COLLE dans un
+    rapport — et vérifie leur intégrité.
+
+    DEUX VÉRIFICATIONS DISTINCTES, et c'est une correction assumée : la première version annonçait
+    que `--verify` disait « ce fichier est bien celui auquel le ledger signé s'est engagé ». C'était
+    FAUX — elle ne lisait aucun ledger. Vérification adverse : **5 altérations sur 5** passaient en
+    sortie 0, dont un lot SUPPRIMÉ, un lot AJOUTÉ et un contenu falsifié avec hachage recalculé.
+
+      `--verify`             : chaque lot est-il cohérent AVEC LUI-MÊME ? (hachage de contenu)
+      `--verify --ledger L`  : + le magasin et le ledger se recouvrent-ils ? (lots référencés et
+                               absents, lots présents et non référencés) — c'est CELLE-LÀ qui
+                               attrape une suppression ou un ajout.
+
+    Codes de sortie : 0 = tout concorde ; 1 = au moins une incohérence ; 2 = magasin illisible ou
+    référence absente. Un magasin INEXISTANT est une erreur (2), pas un succès : la première version
+    rendait 0 et un test l'épinglait comme voulu — « rien à vérifier » n'est pas « tout va bien »."""
+    if not os.path.exists(args.store):
+        print(f"[!] magasin de preuves introuvable : {args.store}", file=sys.stderr)
+        return 2
+    store = evidence.load(args.store)
+    bad = evidence.verify(args.store)
+    cross = (evidence.cross_check(args.store, args.ledger) if getattr(args, "ledger", None)
+             else None)
+
+    if args.verify:
+        rep = {"store": args.store, "bundles": len(store), "mismatched": bad}
+        if cross is not None:
+            rep["ledger"] = args.ledger
+            rep["missing"] = cross["missing"]
+            rep["unreferenced"] = cross["unreferenced"]
+        if args.json:
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+        else:
+            if bad:
+                print(f"[!] {len(bad)} lot(s) dont le hachage NE correspond PAS au contenu :")
+                for ref in bad:
+                    print(f"    {ref}")
+            else:
+                print(f"[+] {len(store)} lot(s) : chaque hachage concorde avec son contenu.")
+            if cross is None:
+                print("[*] ledger NON croisé (--ledger absent) : une suppression ou un ajout de lot "
+                      "ne serait PAS détectée par ce seul contrôle.")
+            else:
+                if cross["missing"]:
+                    print(f"[!] {len(cross['missing'])} lot(s) RÉFÉRENCÉ(S) par le ledger et ABSENT(S) "
+                          f"du magasin (suppression, ou preuve jamais écrite) :")
+                    for ref in cross["missing"]:
+                        print(f"    {ref}")
+                if cross["unreferenced"]:
+                    print(f"[*] {len(cross['unreferenced'])} lot(s) présent(s) mais référencé(s) par "
+                          f"AUCUN finding du ledger (ajout, ou résidu d'un autre run) :")
+                    for ref in cross["unreferenced"]:
+                        print(f"    {ref}")
+                if not (bad or cross["missing"] or cross["unreferenced"]):
+                    print("[+] magasin et ledger se recouvrent exactement.")
+        incoherent = bool(bad) or bool(cross and (cross["missing"] or cross["unreferenced"]))
+        return 1 if incoherent else 0
+
+    refs = [args.ref] if args.ref else sorted(store)
+    missing = [r for r in refs if r not in store]
+    if missing:
+        print(f"[!] référence absente du magasin : {', '.join(missing)}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps({r: store[r] for r in refs}, ensure_ascii=False, indent=2))
+        return 1 if bad else 0
+
+    for ref in refs:
+        flag = "  [!] HACHAGE NON CONCORDANT" if ref in bad else ""
+        print(f"\n=== preuve {ref} — {len(store[ref])} échange(s){flag} ===")
+        for i, ex in enumerate(store[ref], 1):
+            print(f"\n--- échange {i}/{len(store[ref])} ---")
+            print(report_engagement.http_block(ex))
+    return 1 if bad else 0

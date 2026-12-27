@@ -23,6 +23,7 @@ from .graph import EngagementGraph
 from .interrupt import Terminate, KindShare, ACTION_BUDGET_PARAM as _BUDGET_PARAM
 from .planner import (is_floored as _is_floored, stage as _planner_stage,
                       STAGE_SURFACE as _STAGE_SURFACE)
+from . import evidence as evidence_store
 from . import infra_urls
 from . import modules as mods
 from . import pin
@@ -448,6 +449,21 @@ class _Pending:
     dead_skip: str = ""                          # gate de liveness : cible MORTE -> tir NON DÉMARRÉ
     dead_host: str = ""                          # host:port constaté hors service (CONSTAT unique)
     egress_note: "tuple[str, tuple, bool] | None" = None   # (kind, hôtes tiers déclarés, autorisé ?)
+    # PREUVE : les échanges capturés PENDANT `fire()`, remontés tels quels du thread worker. Comme
+    # `bucket_blocked`, ils sont LUS après le tir et APPLIQUÉS en phase 2 sérielle — jamais écrits
+    # depuis le worker. C'est ce qui garantit que l'association finding -> preuve est celle de
+    # L'ACTION qui a tiré, et pas celle d'une action voisine (le défaut exact qui avait cassé
+    # l'association de `forge retest`, cf. `retest.K_BARRIERS`).
+    evidence_exchanges: "tuple[Any, ...]" = ()
+    evidence_ref: str = ""
+    evidence_overflow: int = 0               # échanges NON gardés (plafond) -> déclaré, jamais tu
+    evidence_errors: int = 0                 # captures abandonnées sur exception -> déclarées
+
+
+#: Statuts de finding auxquels une PREUVE est attachée. Volontairement réduit à l'impact DÉMONTRÉ :
+#: un `tested` (« vérifié, rien trouvé ») ou un `skipped` (« pas vérifié ») n'a rien à prouver, et
+#: leur attacher des échanges transformait le magasin en journal de trafic (défaut mesuré).
+PROOF_BEARING: frozenset = frozenset({"vulnerable"})
 
 
 class Engine:
@@ -457,7 +473,8 @@ class Engine:
                  progress: "Callable[[str], None] | None" = None,
                  durations: Any = None,
                  stop: "Callable[[], Terminate | None] | None" = None,
-                 remaining: "Callable[[], float] | None" = None) -> None:
+                 remaining: "Callable[[], float] | None" = None,
+                 evidence: Any = None) -> None:
         self.scope = scope
         self.ledger = ledger
         self.memory = memory       # memory.Memory | None — dedup + persistance des findings
@@ -577,6 +594,10 @@ class Engine:
         self._run_cap = (throttle.RunCap(rate_cap, source=getattr(scope, "run_rate_source", ""))
                          if rate_cap > 0 else None)
         self._run_cap_said = False                       # le plafond est ANNONCÉ une seule fois
+        # MAGASIN DE PREUVES (`evidence.Store`) ou None. None = DÉFAUT : aucun contexte de capture
+        # n'est lié autour de `fire()`, donc `Oracle._http` n'enregistre pas un octet et le ledger
+        # reste byte-identique à l'historique. Opt-in par `--evidence` seulement.
+        self.evidence = evidence
         # EGRESS TIERS DÉCLARÉ PAR MODULE : {kind: {"hosts": [...], "allowed": bool}}. Comme
         # `non_targets`/`down_targets`, le CONSTAT est dit UNE FOIS par kind (progression + ledger
         # `engine.tool_egress`) — autorisé OU refusé, parce qu'un egress AUTORISÉ doit être visible
@@ -772,8 +793,16 @@ class Engine:
             # le débit du RUN). `run=None` (le défaut) => `using` retombe byte-à-byte sur l'historique.
             with throttle.using(action.params.get("rate"), run=self._run_cap) as _bucket, \
                     session.using(self.sessions), \
-                    pin.using(action.target, action.params.get("_pinned_ips")):
+                    pin.using(action.target, action.params.get("_pinned_ips")), \
+                    evidence_store.using(self.evidence is not None) as _ev:
                 pending.raw = module.fire(action) or []
+            # PREUVE relue APRÈS le tir, dans le worker, sans effet de bord (comme les compteurs de
+            # throttle juste en dessous). `_ev` est None quand aucun magasin n'est armé.
+            if _ev is not None and len(_ev):
+                pending.evidence_exchanges = tuple(_ev.exchanges)
+                pending.evidence_ref = _ev.ref
+                pending.evidence_overflow = int(_ev.overflow)
+                pending.evidence_errors = int(_ev.errors)
             # THROTTLING PERSISTANT : compteur 429/WAF relu après le tir (surface un marqueur « rate-limited »
             # dans les raisons à l'application, au lieu d'empties silencieux). Différé pour ne PAS muter
             # `decision.reasons` avant que `_apply` n'ait journalisé la `roe.decision` d'origine.
@@ -1166,6 +1195,34 @@ class Engine:
                     self.dups += 1                   # déjà vu -> dedup (ordre déterministe : phase 2 sérielle)
                     continue
                 new.append(f)
+                # RÉFÉRENCE DE PREUVE posée ICI : en phase 2 SÉRIELLE, et APRÈS le gate de dédup
+                # (`memory.store` ci-dessus).
+                #
+                # ⚠️ RECTIFICATION MESURÉE. Le premier jet de ce commentaire affirmait que poser la
+                # référence avant la dédup « changerait la clef de dédup ». C'est FAUX, et le banc de
+                # mutations l'a montré (M8 survivait) : `memory.key` est
+                # `(target, category, titre normalisé)` — `evidence_ref` n'y entre pas. L'ordre est
+                # donc dédup-NEUTRE. Autant dire la vraie raison qu'une raison flatteuse.
+                #
+                # LA VRAIE RAISON, elle, est mesurée : `Memory.store` écrit `finding.to_dict()` dans
+                # son sidecar. Poser la référence AVANT ferait apparaître une clef `evidence_ref`
+                # dans CE fichier, et un run `--memory` cesserait d'être byte-identique à
+                # l'historique — la doctrine même de ce lot (capture opt-in, défaut inchangé). Poser
+                # après garde les deux fichiers indépendants : le ledger reçoit la référence, le
+                # store mémoire non. Épinglé par `test_le_store_memoire_reste_byte_identique`.
+                # SEULS les findings PROUVÉS reçoivent la référence.
+                #
+                # ⚠️ CORRECTION MESURÉE : la première version la posait sur TOUT finding. Or
+                # `Oracle.proof(proven=False)`, `skip()` et `degraded()` fabriquent des findings
+                # `tested`/`skipped` — vérification adverse : `header_injection.probe` écrivait un
+                # lot de 6 échanges pour un simple « vérifié, rien trouvé », et `framework.exposure`
+                # un lot pour un `skipped`. Le magasin devenait donc un JOURNAL DES TIRS D'ORACLE,
+                # exactement ce que l'en-tête du module prétendait éviter — plus volumineux, plus
+                # sensible, et sans valeur de preuve.
+                # `PROOF_BEARING` est délibérément étroit : une preuve se joint à un impact DÉMONTRÉ.
+                if (pending.evidence_ref and self.evidence is not None
+                        and getattr(f, "status", "") in PROOF_BEARING):
+                    f.evidence_ref = pending.evidence_ref
                 self.findings.append(f)
                 self.graph.add_finding(f)            # enrichit le world-model
                 # SESSION À TRAVERS LA CHAÎNE : un module de découverte a dérivé un NOUVEL hôte/endpoint
@@ -1179,6 +1236,50 @@ class Engine:
                     self.sessions.inherit(action.target, dst)
                 if self.ledger:
                     self.ledger.append("finding", f.to_dict())
+            # PERSISTANCE DE LA PREUVE — une écriture par ACTION, et SEULEMENT si un finding porte la
+            # référence. Choix délibéré : ce magasin contient de la PREUVE LIÉE, pas un JOURNAL DE
+            # TRAFIC. Écrire les échanges d'un tir sans finding produirait un enregistrement de tout
+            # ce qui a été émis sur la cible — plus volumineux, plus sensible, et sans valeur de
+            # preuve. L'écriture est ici en phase 2 SÉRIELLE (thread principal) : pas de course sur
+            # le fichier entre workers, et l'ordre des lots suit l'ordre déterministe des actions.
+            if self.evidence is not None:
+                # PREUVE ATTENDUE MAIS ABSENTE — dite, jamais tue. Tous les modules ne passent pas par
+                # `Oracle._http` : `race.condition` tire dans son PROPRE `ThreadPoolExecutor` (le
+                # collecteur est thread-local, donc ses threads ne le voient pas) et
+                # `request_smuggling.probe` travaille sur des sockets bruts — `httpflow.py` le dit
+                # lui-même. Mesuré en vérification adverse : un finding `vulnerable` de
+                # `race.condition` sortait avec `evidence_ref` vide et AUCUN message. Un rapport
+                # construit là-dessus croirait que la preuve a été perdue, pas qu'elle n'a jamais pu
+                # être capturée.
+                _unproven = [f for f in new
+                             if getattr(f, "status", "") in PROOF_BEARING
+                             and not getattr(f, "evidence_ref", "")]
+                if _unproven:
+                    decision.reasons = list(decision.reasons) + [
+                        f"preuve ABSENTE pour {len(_unproven)} finding(s) prouvé(s) : le module "
+                        f"'{action.kind}' n'a produit aucun échange via Oracle._http (sockets bruts, "
+                        f"threads propres, ou sous-process)"]
+                if pending.evidence_errors:
+                    decision.reasons = list(decision.reasons) + [
+                        f"preuve : {pending.evidence_errors} capture(s) abandonnée(s) sur exception"]
+            if self.evidence is not None and pending.evidence_ref and any(
+                    getattr(f, "evidence_ref", "") == pending.evidence_ref for f in new):
+                try:
+                    self.evidence.put(pending.evidence_ref, pending.evidence_exchanges)
+                except Exception as _ev_err:  # noqa: BLE001
+                    # Un disque plein ou un chemin non inscriptible ne doit PAS avorter la campagne
+                    # ni perdre le finding : on le DIT dans les raisons (jamais en silence) et on
+                    # continue. La référence reste dans le ledger signé : elle dira plus tard que la
+                    # preuve était attendue mais absente — mieux qu'un finding sans trace du manque.
+                    decision.reasons = list(decision.reasons) + [
+                        f"preuve NON écrite ({pending.evidence_ref[:12]}…) : {_ev_err!r}"]
+                else:
+                    if pending.evidence_overflow:
+                        # Lot AMPUTÉ : déclaré, jamais tu. Un lot silencieusement incomplet laisserait
+                        # croire que ces échanges sont TOUT ce qui a été émis sous cette action.
+                        decision.reasons = list(decision.reasons) + [
+                            f"preuve plafonnée : {pending.evidence_overflow} échange(s) non gardé(s) "
+                            f"(plafond {evidence_store.MAX_EXCHANGES}/action)"]
             # run-record purple : la technique a été exécutée. Priorité du mitre (le VRAI prime) :
             #   1. params.mitre (posé par le scope/console)   2. mitre du 1er finding émis
             #   3. mitre déclaré par le module                4. fallback par-kind (DEFAULT_MITRE_BY_KIND)

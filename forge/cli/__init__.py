@@ -41,7 +41,7 @@ from .. import techniques
 from .. import collectors
 
 from .engine import (_load_actions, _demo_actions, _load_targets, _workflows_path,  # noqa: F401
-                     cmd_plan, cmd_run, cmd_campaign, cmd_retest)
+                     cmd_plan, cmd_run, cmd_campaign, cmd_retest, cmd_evidence)
 from .ledger import cmd_ledger_verify, cmd_ledger_pubkey, cmd_ledger_keygen
 from .purple import (_purple_get, _parse_detections, _count_mitre_tagged,  # noqa: F401
                      _configured_source, _doctor_source_preflight, cmd_doctor_purple)
@@ -313,6 +313,17 @@ def build_parser():
                              "plafond que le scope avait armé. Absent = le scope décide (défaut : aucun "
                              "plafond). Portée : les oracles natifs ; pour brider aussi les outils "
                              "externes, utiliser scope.rate_explicit")
+    # MAGASIN DE PREUVES — la paire requête/réponse qui JUSTIFIE un finding, en sidecar du ledger.
+    # Posé sur le parent `engage` (donc disponible à `run`, `campaign` ET `retest` : un retest qui
+    # re-prouve un finding est exactement le moment où l'on veut capturer l'échange à joindre au
+    # rapport). ABSENT = DÉFAUT = rien capturé, run byte-identique à l'historique. Cf. forge.evidence.
+    engage.add_argument("--evidence", dest="evidence", metavar="CHEMIN",
+                        help="enregistre, pour chaque finding, les échanges requête/réponse qui le "
+                             "justifient dans CE fichier (JSONL, append-only). Secrets rédigés À LA "
+                             "CAPTURE (en-têtes d'auth écrasés par la clef) ; corps et en-têtes "
+                             "bornés. La référence écrite dans le finding est un HACHAGE DE CONTENU, "
+                             "donc le ledger signé s'engage sur les octets du fichier. Absent = rien "
+                             "n'est capturé")
     # Backend de dedup du store mémoire. `exact` (défaut) = comportement HISTORIQUE, inchangé. Les
     # autres backends existaient (`memory.make_memory`) mais n'avaient AUCUN appelant de production :
     # le moteur recevait toujours un `Memory` exact. Ces deux drapeaux les rendent atteignables sans
@@ -390,6 +401,27 @@ def build_parser():
     rt.add_argument("--json", action="store_true", help="verdicts en JSON sur stdout")
     rt.set_defaults(fn=cmd_retest)
 
+    # EVIDENCE — lire et VÉRIFIER les preuves capturées par `--evidence`. Aucune action sur une cible :
+    # lecture de fichier seule, donc PAS de parent `engage` (ni scope, ni mode, ni armement).
+    evd = sub.add_parser("evidence",
+                         help="afficher les échanges requête/réponse capturés (ou vérifier leur "
+                              "intégrité)")
+    evd.add_argument("--store", required=True, metavar="CHEMIN",
+                     help="fichier écrit par --evidence")
+    evd.add_argument("--ref", metavar="RÉF",
+                     help="n'afficher que ce lot (la valeur d'evidence_ref d'un finding) ; "
+                          "défaut : tous")
+    evd.add_argument("--ledger", metavar="CHEMIN",
+                     help="ledger du run, à CROISER avec le magasin sous --verify : c'est le seul "
+                          "contrôle qui détecte un lot SUPPRIMÉ ou AJOUTÉ (le hachage de contenu "
+                          "seul ne voit qu'un lot retouché sans recalcul)")
+    evd.add_argument("--verify", action="store_true",
+                     help="ne rien afficher : contrôler l'intégrité. Seul, il recalcule le hachage "
+                          "de CHAQUE lot depuis son contenu — il attrape donc un lot retouché, mais "
+                          "NI une suppression NI un ajout. Avec --ledger, il croise en plus les deux "
+                          "fichiers. Sortie 1 à la moindre incohérence, 2 si le magasin est illisible")
+    evd.add_argument("--json", action="store_true", help="sortie JSON")
+    evd.set_defaults(fn=cmd_evidence)
     lv = sub.add_parser("ledger"); lvs = lv.add_subparsers(dest="lcmd", required=True)
     lvv = lvs.add_parser("verify"); lvv.add_argument("--ledger", required=True)
     lvv.add_argument("--pubkey", help="clé publique Ed25519 (hex) -> vérification externe sans secret (verify_external)")
