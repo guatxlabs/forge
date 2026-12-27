@@ -223,6 +223,15 @@ class TestIdorCrossAccount(unittest.TestCase):
         self.assertEqual(out[0].status, "skipped")
         self.assertIn("SANS EFFET", out[0].title)
 
+    def test_permanent_redirect_for_all_does_not_accuse_the_session(self):
+        for code, accuse in ((308, False), (301, False), (302, True)):
+            def fake(url, headers=None, timeout=15, method="GET", body=None, code=code):
+                return code, "", "text/html"
+            f = _fire(IdorDifferential, _idor_action([{"label": "attacker", "headers": {"Cookie": "s=1"}}],
+                                         targets=[{"url": URL, "owner": "victim", "marker": "m"}]), fake)[0]
+            self.assertEqual(f.status, "skipped")
+            self.assertEqual("rafraîchir le matériel" in f.evidence, accuse, code)
+
     def test_live_session_still_yields_a_verdict(self):
         """CONTRÔLE NÉGATIF : session vivante + réponse réelle sans signal -> `tested`."""
         def fake(url, headers=None, timeout=15, method="GET", body=None):

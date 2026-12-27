@@ -185,7 +185,7 @@ class AuthTakeover(ScopeGuardedOracle):
             # raison, et « aucun signal cross-compte concluant » serait un faux négatif silencieux.
             if self.auth_inert((ws, wbody), (anon_s, anon_body)):
                 findings.append(self.auth_dead(
-                    target=url, label=attacker_label, why=self.WHY_INERT,
+                    target=url, label=attacker_label, why=self.WHY_INERT, status=anon_s,
                     title="ATO non testé — matériel d'authentification de l'attaquant SANS EFFET",
                     poc=self.dry(action)))
                 continue

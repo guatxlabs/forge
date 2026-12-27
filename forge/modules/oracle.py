@@ -354,6 +354,7 @@ class Oracle(Module):
     #  « testé, rien trouvé » (`tested`). L'evidence NOMME les deux lectures possibles.
     # =============================================================================================
     _AUTH_BARRIER = (401, 403, 301, 302, 303, 307, 308)
+    _PERMANENT_REDIRECT = (301, 308)
 
     WHY_EXPIRED = ("le jeton porte une date d'expiration (`exp`) DÉPASSÉE — il ne peut plus "
                    "authentifier ; AUCUNE requête n'a été émise avec ce matériel")
@@ -424,12 +425,24 @@ class Oracle(Module):
                 return label
         return None
 
-    def auth_dead(self, *, target, title, label, why, poc):
+    def auth_dead(self, *, target, title, label, why, poc, status=None):
         """Finding `status='skipped'` : l'oracle est DÉSARMÉ, il refuse de rendre un verdict.
 
         SECRET : n'expose QUE le LABEL du compte (jamais un en-tête, un cookie, un bearer, ni un
         fragment de jeton) — le contrat du bloc `auth` (labels + compteurs, rien d'autre) tient
-        jusque dans les findings de dégradation."""
+        jusque dans les findings de dégradation.
+
+        `status` = statut COMMUN au compte et à l'anonyme. Une redirection PERMANENTE (301/308) servie
+        à l'identique à tous tient à l'URL, pas à la session (mesuré : app Next.js, session vivante).
+        On s'abstient toujours — l'objet n'a pas été atteint — mais on n'accuse plus la session."""
+        if status in self._PERMANENT_REDIRECT:
+            return self.degraded(
+                target=target, title=title.split(" — ")[0] + " — l'URL redirige tout le monde",
+                evidence=(f"HTTP {status} identique pour le compte {label or '<sans label>'!r} et pour "
+                          "l'anonyme : redirection PERMANENTE, propriété de l'URL ; elle ne dit RIEN de la "
+                          "session. L'objet n'a pas été atteint, aucun verdict. Remède : viser l'URL de "
+                          "destination (en-tête Location), puis relancer."),
+                poc=poc)
         return self.degraded(
             target=target, title=title,
             evidence=(f"compte {label or '<sans label>'!r} : {why}. Un oracle de contrôle d'accès "
