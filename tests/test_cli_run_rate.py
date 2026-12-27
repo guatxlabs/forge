@@ -38,8 +38,8 @@ def _args(*extra, cmd="campaign"):
 
 
 class TestDrapeauPresent(unittest.TestCase):
-    def test_present_sur_les_commandes_dengagement(self):
-        for cmd in ("run", "campaign"):
+    def test_present_sur_les_trois_commandes_dengagement(self):
+        for cmd in ("run", "campaign", "retest"):
             self.assertEqual(_args("--run-rate", "3", cmd=cmd).run_rate, "3", cmd)
 
     def test_absent_vaut_none(self):
@@ -125,12 +125,12 @@ class TestBoutEnBout(unittest.TestCase):
         self.dir = temp_dir(self, "forge-runrate-")
 
     def test_une_commande_reelle_arme_le_plafond(self):
-        """`forge campaign --run-rate` : du parseur jusqu'au seau, en passant par le vrai Scope.load."""
+        """`forge retest --run-rate` : du parseur jusqu'au seau, en passant par le vrai Scope.load."""
         sp = self.dir / "s.json"
         sp.write_text(json.dumps({"mode": "grey", "in_scope": ["93.184.216.34"]}), encoding="utf-8")
         sc = Scope.load(sp)
         self.assertEqual(sc.run_rate, 0.0)
-        _apply_run_rate(_args("--run-rate", "2", cmd="campaign"), sc)
+        _apply_run_rate(_args("--run-rate", "2", cmd="retest"), sc)
         self.assertEqual(Engine(sc, mode="auto")._run_cap.rate, 2.0)
 
 

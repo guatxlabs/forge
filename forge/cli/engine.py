@@ -13,8 +13,10 @@ Trois causes d'arrêt, un seul chemin de sortie : le rendu (rapport + durées + 
 est désormais dans un `finally` et s'exécute pour **l'échéance du budget**, pour un **SIGTERM/SIGINT
 externe** et pour une **exception non rattrapée** (qui continue de remonter APRÈS le rendu, pour que
 le code de sortie reste honnête)."""
+import contextlib
 import json
 import os
+import sys
 from pathlib import Path
 
 from .. import seeds
@@ -33,6 +35,7 @@ from .. import purple
 from .. import console_client
 from .. import workflows
 from .. import runner
+from .. import retest
 from .. import techniques
 from .. import preflight as _preflight
 
@@ -597,3 +600,206 @@ def cmd_campaign(args):
                     sink_flush=lambda: _flush(partial=bool(interruption)),
                     ledger_note="forge campaign end")
     return _exit_code(engine, interruption)
+
+
+# ─────────────────────────────────────────────────────────────────────────────────────────────────
+# RETEST — « ce finding tient-il encore ? », la question que forge ne savait pas poser.
+#
+# Il ne rejoue pas une campagne : il rejoue EXACTEMENT les couples (cible, module) qui avaient produit
+# les findings retenus (cf. `forge/retest.py` pour l'association et les quatre verdicts). Tout passe
+# par l'`Engine` normal — scope-guard, ROE, deux étages de débit, ledger : un retest n'ouvre aucune
+# voie dérobée, il réutilise la seule qui existe.
+# ─────────────────────────────────────────────────────────────────────────────────────────────────
+def _retest_actions(pairs, module_params):
+    """Construit les actions de re-tir. Les drapeaux `exploit`/`destructive` sont LUS SUR LE MODULE
+    (registre), jamais devinés : un oracle d'exploitation doit exiger `allow_exploit` au retest
+    exactement comme au premier tir, sinon un retest serait un contournement du plancher ROE.
+
+    Un kind ABSENT du registre (module retiré, ToolSpec non rechargé) n'est pas inventé : l'action
+    n'est pas créée et le finding correspondant sortira `UNVERIFIED` — son module ne peut pas tirer."""
+    from ..modules import registry
+    out, unknown = [], []
+    for target, kind in pairs:
+        mod = registry.get(kind)
+        if mod is None:
+            unknown.append((target, kind))
+            continue
+        out.append(Action(kind=kind, target=target,
+                          exploit=bool(getattr(mod, "exploit", False)),
+                          destructive=bool(getattr(mod, "destructive", False)),
+                          desc=f"retest {kind} @ {target}",
+                          params=dict(module_params.get(kind, {}))))
+    return out, unknown
+
+
+def _retest_print(rows, new_rows, counts, interruption):
+    """Restitution texte. L'ordre des sections suit l'ordre de DÉCISION de l'opérateur : ce qui tient
+    (le rapport peut partir), ce qui s'est affaibli, ce qu'on NE SAIT PAS (à relancer), ce qui a
+    disparu. `UNVERIFIED` est imprimé AVANT `GONE` et jamais fondu avec lui : un trou de mesure
+    appelle une action, une disparition prouvée n'en appelle aucune."""
+    print(f"\n{'─' * 78}\nRETEST — {sum(counts.values())} finding(s) retesté(s)"
+          + (" (run INTERROMPU : la couverture est partielle)" if interruption else ""))
+    print(f"  {retest.HOLDS}={counts[retest.HOLDS]}  {retest.WEAKENED}={counts[retest.WEAKENED]}  "
+          f"{retest.UNVERIFIED}={counts[retest.UNVERIFIED]}  {retest.GONE}={counts[retest.GONE]}")
+    for v in retest.VERDICT_ORDER:
+        bloc = [r for r in rows if r["verdict"] == v]
+        if not bloc:
+            continue
+        print(f"\n[{v}] {len(bloc)}")
+        for r in bloc:
+            print(f"  · {r['severity']:<8} {r['target']} — {r['title']}")
+            print(f"    module={r['module'] or '?'}  cible de tir={r['origin']}  "
+                  f"cwe={r['cwe'] or '—'}  était={r['was']}" + (f" / est={r['now']}" if r['now'] else ""))
+            print(f"    {r['why']}")
+    if new_rows:
+        print(f"\n[NOUVEAU] {len(new_rows)} finding(s) absent(s) du ledger d'origine")
+        for r in new_rows:
+            print(f"  · {r['severity']:<8} [{r['status']}] {r['target']} — {r['title']}")
+    if counts[retest.UNVERIFIED]:
+        print(f"\n⚠️  {counts[retest.UNVERIFIED]} finding(s) NON VÉRIFIÉ(S) — leur module n'a pas tiré. "
+              f"Ce n'est PAS « corrigé » :\n    vérifier l'armement (--arm), le scope, la disponibilité "
+              f"de l'outil, et les params que le ledger ne porte pas (--param KIND.KEY=VALUE).")
+
+
+EXIT_UNVERIFIED = 3   # retest : rien ne tient, mais tout n'a pas été MESURÉ -> ni succès, ni échec
+
+
+def _retest_exit(rows, appeared_rows):
+    """Code de sortie d'un retest. TROIS issues, parce qu'il y a trois états du monde — et le défaut de
+    la 1re version était d'en rendre deux, `UNVERIFIED` sortant en 0 comme `GONE` : une veille
+    automatisée lisait donc « tout va bien » sur un run qui n'avait rien pu mesurer.
+
+      `EXIT_VULN` (1)        au moins un `HOLDS`, ou une preuve RÉAPPARUE sous un autre libellé
+                             (`appeared` au statut `vulnerable`) : il y a une vulnérabilité vivante ;
+      `EXIT_UNVERIFIED` (3)  rien ne tient MAIS au moins un finding n'a pas été mesuré : l'absence de
+                             `HOLDS` n'est pas une bonne nouvelle, c'est une mesure manquante ;
+      `0`                    tout a été mesuré et rien ne tient. Le SEUL cas où 0 veut dire 0."""
+    counts = retest.summary(rows)
+    if counts[retest.HOLDS]:
+        return EXIT_VULN
+    if any(r.get("status") == retest.PROVEN for r in (appeared_rows or ())):
+        return EXIT_VULN
+    return EXIT_UNVERIFIED if counts[retest.UNVERIFIED] else 0
+
+
+def _retest_emit(args, rows, new_rows, counts, interruption, n_entries, n_selected):
+    """Rend les verdicts : JSON sur stdout (`--json`), texte sinon, et `--out` par-dessus.
+
+    L'ÉCRITURE DE `--out` EST PROTÉGÉE, et c'est une correction : elle vivait dans le `finally` AVANT
+    `_render`, donc un chemin non inscriptible levait `FileNotFoundError` et emportait le rapport, le
+    checkpoint de ledger ET le sidecar de durées — exactement le défaut que l'en-tête de ce fichier
+    documente comme ayant déjà coûté deux campagnes. Un rendu best-effort ne masque jamais le reste."""
+    payload = {"prior": str(getattr(args, "prior", "")), "entries": n_entries,
+               "retested": n_selected, "summary": counts, "verdicts": rows,
+               "appeared": new_rows, "interrupted": bool(interruption)}
+    if getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        _retest_print(rows, new_rows, counts, interruption)
+    out = getattr(args, "out", None)
+    if out:
+        try:
+            Path(out).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"Verdicts -> {out}", file=(sys.stderr if getattr(args, "json", False) else sys.stdout))
+        except OSError as e:
+            print(f"[!] rendu : échec écriture de --out {out} ({e!r})", file=sys.stderr, flush=True)
+
+
+def cmd_retest(args):
+    """`forge retest --scope S --prior LEDGER` — re-prouve les findings d'un ledger déjà écrit.
+
+    CODE DE SORTIE : cf. `_retest_exit` — trois issues, parce qu'il y a trois états du monde
+    (`EXIT_VULN` si ça tient, `EXIT_UNVERIFIED` s'il reste une mesure manquante, `0` seulement quand
+    tout a été mesuré et que rien ne tient).
+
+    TOUTE LA PROGRESSION PASSE PAR `_chan`, défini AVANT la première impression : sous `--json`, stdout
+    ne doit porter QUE du JSON analysable. La 1re version définissait ce canal au milieu de la
+    fonction, après trois `print` déjà partis sur stdout — `json.loads(stdout)` échouait."""
+    _register_toolspecs(args)
+    _json = bool(getattr(args, "json", False))
+    _chan = sys.stderr if _json else sys.stdout
+
+    def _say(line):
+        print(line, file=_chan, flush=True)
+
+    scope = Scope.load(args.scope)
+    _apply_run_rate(args, scope, say=_say)
+    entries = retest.read_entries(args.prior)
+    all_priors = retest.prior_findings(entries)
+    selected = retest.select(all_priors, only_proven=not getattr(args, "all", False))
+    pairs = retest.plan(selected)
+    _say(f"Ledger lu : {args.prior} — {len(entries)} entrée(s), {len(all_priors)} finding(s), "
+         f"{len(selected)} retenu(s) pour retest"
+         + ("" if getattr(args, "all", False) else f" (statut '{retest.PROVEN}' seul ; --all pour tous)"))
+    if not selected:
+        _say("Rien à retester.")
+        return 0
+
+    module_params = dict(scope.module_params or {})
+    for kind, p in _parse_cli_params(getattr(args, "param", None)).items():
+        merged = dict(module_params.get(kind, {})); merged.update(p or {}); module_params[kind] = merged
+    actions, unknown = _retest_actions(pairs, module_params)
+    for target, kind in unknown:
+        _say(f"[!] module inconnu du registre : '{kind}' (cible {target}) — "
+             f"ses findings sortiront {retest.UNVERIFIED}.")
+    _say(f"Plan de re-tir : {len(actions)} action(s) — "
+         + ", ".join(f"{a.kind}@{a.target}" for a in actions[:8])
+         + (" …" if len(actions) > 8 else ""))
+    if getattr(args, "plan_only", False):
+        return 0
+    if not actions:
+        rows = retest.verdicts(selected, [], set())
+        _retest_emit(args, rows, [], retest.summary(rows), None, len(entries), len(selected))
+        return _retest_exit(rows, [])
+
+    ledger = Ledger(args.ledger) if args.ledger else None
+    # MÉMOIRE FORCÉE À None — correction d'un défaut BLOQUANT (vérification adverse). `--memory` vient
+    # du parseur d'engagement partagé ; avec le store du run d'origine, `memory.store(f)` rend False et
+    # le finding REPRODUIT n'entre jamais dans `engine.findings` (`engine.py` : dedup). Mesuré : un
+    # finding re-prouvé à l'identique sortait `GONE` au lieu de `HOLDS`, et le code de sortie perdait
+    # son EXIT_VULN. Un retest doit voir ce qu'il vient de mesurer ; dédupliquer contre le passé est
+    # exactement ce qu'il ne faut pas faire ici.
+    if getattr(args, "memory", None):
+        _say("[!] --memory est IGNORÉ par `retest` : dédupliquer contre le run d'origine ferait "
+             "disparaître les findings REPRODUITS et les rendrait GONE à tort.")
+    memory = None
+    durations = _make_durations(args)
+    _progress = _say
+    stop = _make_stop(args, _progress)
+    engine = Engine(scope, ledger=ledger, mode=args.mode, memory=memory, progress=_progress,
+                    durations=durations, stop=stop.reason, remaining=_remaining_hook(stop))
+    if args.arm:
+        engine.arm(f"forge retest --arm ({args.reason or 'cli'})")
+    for ap in (args.approve or []):
+        engine.approve(ap)
+    engine.planned_total = len(actions)
+    interruption = None
+    with stop:
+        try:
+            engine.run(actions)
+        except Terminate as t:
+            interruption = interruption_record(t, budget=stop.budget, engine=engine)
+        except BaseException as exc:       # noqa: BLE001 — on RÉÉMET après avoir rendu (voir finally)
+            interruption = interruption_record(Terminate(CAUSE_ERROR, f"{type(exc).__name__}: {exc}"),
+                                               budget=stop.budget, engine=engine)
+            raise
+        finally:
+            if interruption is not None:
+                done = {r["action"] for r in engine.results}
+                engine.not_attempted = [a for a in actions if a.id not in done]
+                interruption["not_attempted"] = len(engine.not_attempted)
+            cov = engine.coverage()
+            measured = retest.measured_pairs(cov)
+            unmeasured = retest.unmeasured_reasons(cov)
+            _say(f"Tirées={len(cov['fired'])} (dont MESURÉES={len(measured)})  "
+                 f"Simulées={len(cov['dry_run'])}  Refusées={len(cov['vetoed'])}  "
+                 f"Erreurs={len(cov['errors'])}  Findings={len(engine.findings)}")
+            rows = retest.verdicts(selected, engine.findings, measured, unmeasured)
+            new_rows = retest.appeared(all_priors, engine.findings)
+            _retest_emit(args, rows, new_rows, retest.summary(rows), interruption,
+                         len(entries), len(selected))
+            # `_render` imprime sur stdout (rapport, « Rapport -> … »). Sous `--json` on le dévie
+            # vers stderr : son rendu reste COMPLET, mais stdout demeure du JSON analysable.
+            with contextlib.redirect_stdout(_chan):
+                _render(args, engine, interruption, durations, ledger, ledger_note="forge retest end")
+    return _retest_exit(rows, new_rows)

@@ -41,7 +41,7 @@ from .. import techniques
 from .. import collectors
 
 from .engine import (_load_actions, _demo_actions, _load_targets, _workflows_path,  # noqa: F401
-                     cmd_plan, cmd_run, cmd_campaign)
+                     cmd_plan, cmd_run, cmd_campaign, cmd_retest)
 from .ledger import cmd_ledger_verify, cmd_ledger_pubkey, cmd_ledger_keygen
 from .purple import (_purple_get, _parse_detections, _count_mitre_tagged,  # noqa: F401
                      _configured_source, _doctor_source_preflight, cmd_doctor_purple)
@@ -367,6 +367,29 @@ def build_parser():
     cp.add_argument("--campaign", default="default"); cp.add_argument("--console"); cp.add_argument("--console-token")
     cp.add_argument("--run-id", dest="run_id")
     cp.set_defaults(fn=cmd_campaign)
+    # RETEST — re-prouve les findings d'un ledger DÉJÀ écrit (cf. forge/retest.py). Il hérite des
+    # drapeaux d'engagement (`engage`) parce qu'il TIRE réellement : --arm, --approve, --mode, --ledger
+    # s'appliquent à l'identique. `--prior` est le ledger à relire ; il peut être le MÊME fichier que
+    # `--ledger` (l'append est verrouillé inter-processus) ou un autre, pour garder la trace séparée.
+    rt = sub.add_parser("retest", parents=[engage],
+                        help="re-prouve les findings d'un ledger existant : HOLDS / WEAKENED / "
+                             "UNVERIFIED / GONE (un module qui n'a pas tiré n'est JAMAIS « corrigé »)")
+    rt.add_argument("--prior", required=True,
+                    help="ledger JSONL d'un run antérieur : c'est lui qui dit QUOI retester et QUEL "
+                         "module re-tirer (entrées 'finding' + 'purple.runrecord')")
+    rt.add_argument("--all", action="store_true",
+                    help="retester TOUS les findings du ledger, pas seulement ceux au statut "
+                         "'vulnerable' (beaucoup plus bruyant : à réserver à une piste parkée)")
+    rt.add_argument("--plan-only", dest="plan_only", action="store_true",
+                    help="n'affiche QUE le plan de re-tir (couples cible/module) et sort — aucune requête")
+    rt.add_argument("--param", action="append", metavar="KIND.KEY=VALUE",
+                    help="paramètre par-module (répétable). NÉCESSAIRE pour tout oracle configuré : le "
+                         "ledger ne journalise PAS action.params, donc un collecteur OAST, une wordlist "
+                         "ou des identifiants doivent être redonnés, sinon le finding sort UNVERIFIED")
+    rt.add_argument("--out", help="écrit les verdicts en JSON dans ce fichier")
+    rt.add_argument("--json", action="store_true", help="verdicts en JSON sur stdout")
+    rt.set_defaults(fn=cmd_retest)
+
     lv = sub.add_parser("ledger"); lvs = lv.add_subparsers(dest="lcmd", required=True)
     lvv = lvs.add_parser("verify"); lvv.add_argument("--ledger", required=True)
     lvv.add_argument("--pubkey", help="clé publique Ed25519 (hex) -> vérification externe sans secret (verify_external)")
