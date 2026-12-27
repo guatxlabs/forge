@@ -50,6 +50,7 @@ from .catalog import (_load_technique_selection, _parse_map,  # noqa: F401
 from .tools import (cmd_tools_list, cmd_tools_install,  # noqa: F401
                     cmd_tools_update, cmd_tools_remove)
 from . import tools as _tools_cli
+from . import traffic as _traffic_cli
 from ..interrupt import parse_run_timeout as _parse_run_timeout
 
 
@@ -297,6 +298,10 @@ def build_parser():
     engage.add_argument("--mode", choices=["propose", "auto"], default="propose")
     engage.add_argument("--ledger"); engage.add_argument("--report")
     engage.add_argument("--reason"); engage.add_argument("--memory")
+    # PRÉ-VOL DES SESSIONS (forge/preflight.py) : en mode `auto`, si le scope porte des comptes, le run
+    # est REFUSÉ quand la cible traite un compte comme un anonyme. Opt-out explicite et nommé.
+    engage.add_argument("--no-preflight", dest="no_preflight", action="store_true",
+                        help="ne pas vérifier les sessions de scope.auth avant de tirer (mode auto)")
     # PLAFOND DE DÉBIT DU RUN, armable EN LIGNE DE COMMANDE. Le mécanisme (deux étages chaînés +
     # back-off 429/503) existait déjà dans `forge/throttle.py` ; il ne s'armait QUE par `scope.run_rate`,
     # donc en éditant un fichier — pour une valeur qui dépend de la cible du jour, pas du périmètre.
@@ -396,6 +401,7 @@ def build_parser():
     im.add_argument("--console-token", dest="console_token", help="token bearer console (sinon env FORGE_CONSOLE_TOKEN)")
     im.set_defaults(fn=cmd_import)
     _tools_cli.add_parser(sub)         # `forge tools list|install|update|remove` (cf. cli/tools.py)
+    _traffic_cli.add_parsers(sub)      # `forge traffic` + `forge preflight` (cf. cli/traffic.py)
     dm = sub.add_parser("demo"); dm.set_defaults(fn=cmd_demo)
     de = sub.add_parser("detections")
     de.add_argument("--source", required=True, help="config de source : env:NOM | @fichier | JSON littéral (voie privilégiée: env, pour ne pas fuiter le secret via argv)")

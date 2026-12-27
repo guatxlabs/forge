@@ -82,6 +82,17 @@ class TestReconRedirectSession(unittest.TestCase):
                 self.assertIn(SECRET, seen[1][2]["cookie"])
                 self.assertEqual(seen[1][2]["x-api-key"], KEY)
 
+    def test_required_headers_reach_the_recon_and_stay_in_scope(self):
+        scope = Scope({"in_scope": ["127.0.0.1"], "allow_private": True,
+                       "required_headers": {"X-Programme": "chercheur", "User-Agent": "chercheur-1"}})
+        _Server.location = f"http://localhost:{self.port}/final"
+        with session.using(session.SessionStore.from_scope(scope)):
+            st, _b, _h = PassiveSurface._http_get(f"http://127.0.0.1:{self.port}/", timeout=5)
+        self.assertEqual(st, 302, "le tiers ne reçoit pas les en-têtes du programme")
+        self.assertEqual(len(_Server.seen), 1)
+        self.assertEqual(_Server.seen[0][2]["x-programme"], "chercheur")
+        self.assertEqual(_Server.seen[0][2]["user-agent"], "chercheur-1")
+
     def test_in_scope_cross_host_redirect_swaps_the_session(self):
         other = {"cookies": {"SID": "AUTRE"}}
         st, _b, seen = self._get(["app.invalid", "api.invalid"], "app.invalid", "api.invalid",

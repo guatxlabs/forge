@@ -527,6 +527,14 @@ class Oracle(Module):
             if store is not None and not anon_role:  # scope-guard PAR-URL : {} si url courante hors-scope
                 for k, v in store.headers_for(cur_url).items():
                     req_headers.setdefault(k, v)     # les en-têtes explicites de l'appelant priment
+            # EN-TÊTES IMPOSÉS PAR LE PROGRAMME : appliqués à CHAQUE saut in-scope, sonde anonyme
+            # comprise, et ils PRIMENT (remplacement insensible à la casse) — cf. `Scope.required_headers`.
+            required_for = getattr(store, "required_headers_for", None)
+            if required_for is not None:
+                for k, v in required_for(cur_url).items():
+                    for existing in [h for h in req_headers if h.lower() == k.lower()]:
+                        del req_headers[existing]
+                    req_headers[k] = v
             # BACK-OFF 429/503 borné : re-tente la MÊME requête après Retry-After / back-off exponentiel,
             # SANS consommer un hop de redirection. Le throttle (min-interval) s'applique avant CHAQUE tir.
             backoff_left, backoff_delay, e = _MAX_BACKOFF, _BACKOFF_BASE, None

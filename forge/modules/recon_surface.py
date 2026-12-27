@@ -231,6 +231,12 @@ class PassiveSurface(ScopeGuardMixin, Module):
         if governed:                                     # scope-guard PAR-URL : {} si url hors-scope
             for k, v in governed.items():
                 req_headers.setdefault(k, v)             # les en-têtes explicites de l'appelant priment
+        # EN-TÊTES IMPOSÉS PAR LE PROGRAMME : ils PRIMENT, comme dans `Oracle._http`.
+        required = store.required_headers_for(url) if store is not None else {}
+        for k, v in required.items():
+            for existing in [h for h in req_headers if h.lower() == k.lower()]:
+                del req_headers[existing]
+            req_headers[k] = v
         # Défaut de politesse EN DERNIER RECOURS. Hors-scope, `headers_for` rend {} (scope-guard INTACT) :
         # la requête part avec ce seul UA et AUCUN matériel — le cookie de clearance ne peut physiquement
         # pas fuiter vers un tiers.
@@ -241,11 +247,11 @@ class PassiveSurface(ScopeGuardMixin, Module):
         # saut de redirection vers le MÊME hôte reste épinglé. Un saut CROSS-HOST est gaté fail-closed par
         # `_PinnedFollowRedirect` (câblé dans l'opener) : résolu via `Scope.safe_pinned_ip` + épinglé, ou NON
         # suivi — fermant le résidu de re-résolution du suivi auto d'urllib (miroir d'Oracle._http).
-        # Sans pin mais AVEC du matériel de session, le même suivi gaté s'applique : `urlopen` recopierait
-        # le cookie vers l'hôte de destination, périmètre ou pas.
+        # Sans pin mais AVEC des en-têtes gouvernés, le même suivi gaté s'applique : `urlopen` les
+        # recopierait vers l'hôte de destination, périmètre ou pas.
         opener = (_pin.build_pinned_opener(extra_handlers=(_PinnedFollowRedirect,))
                   if _pin.ip_for(url) else
-                  PassiveSurface._session_opener() if governed else None)
+                  PassiveSurface._session_opener() if governed or required else None)
         # DÉBIT — cette voie NE PASSE PAS par `Oracle._http`, le chokepoint qui honore les deux étages
         # de débit : toute la recon de surface (js_endpoints, tech, urls, subdomains…) y échappait.
         # Même trou que celui mesuré dans `httpflow` (10 requêtes en 5 ms sous un plafond de 5 req/s),

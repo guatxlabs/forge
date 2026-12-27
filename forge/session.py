@@ -248,6 +248,15 @@ class SessionStore:
         s = self.session_for(url)
         return s.request_headers() if s is not None else {}
 
+    def required_headers_for(self, url):
+        """En-têtes IMPOSÉS par le programme (`scope.required_headers`) pour `url`, ou {}.
+        Scope-guardés comme la session (rien hors périmètre), mais appliqués MÊME aux sondes
+        anonymes : ils identifient le chercheur, ils n'authentifient personne."""
+        req = getattr(self.scope, "required_headers", None) or {}
+        if not req or self.scope is None or not self.scope.is_in_scope(url):
+            return {}
+        return dict(req)
+
     # =============================================================================================
     #  FRANCHISSEMENT DE CHALLENGE — router vers les modules HTTP ce que le NAVIGATEUR a obtenu.
     #

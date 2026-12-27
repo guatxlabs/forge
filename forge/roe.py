@@ -303,6 +303,16 @@ class Scope:
         # global ; `sessions` = map hôte -> matériel par-hôte. Additifs : absents => aucun changement.
         self.session = data.get("session")             # défaut global (dict) | None
         self.sessions = data.get("sessions") or {}     # map hôte -> matériel de session (par-hôte)
+        # EN-TÊTES IMPOSÉS PAR LE PROGRAMME — ce n'est PAS du matériel de session. Un programme de bug
+        # bounty peut exiger un en-tête sur CHAQUE requête (`User-Agent: <pseudo>-BugBounty-<id>`,
+        # `X-Bug-Bounty: <pseudo>`) pour distinguer le chercheur du trafic hostile. Il doit donc
+        # partir AUSSI avec les sondes anonymes de contrôle, que la fusion de session épargne par
+        # construction : c'est pour cela qu'il vit dans un champ distinct de `session`. Non secret,
+        # appliqué aux SEULES URL in-scope (cf. `SessionStore.required_headers_for`). Il PRIME sur
+        # l'en-tête homonyme d'un module : une règle du programme ne se négocie pas par module.
+        rh = data.get("required_headers") or {}
+        self.required_headers = ({str(k): str(v) for k, v in rh.items() if k and v is not None}
+                                 if isinstance(rh, dict) else {})
         # SÉLECTION DE TECHNIQUES PAR-SCOPE (DÉRIVÉE de forge/techniques.py) — le levier « au scope
         # retirer des tests automatiques ». Trois champs OPTIONNELS, additifs et fail-closed :
         #   `profile`            : "bug_bounty" | "pentest" | "custom" (None => NON configuré).

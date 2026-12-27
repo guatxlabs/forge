@@ -33,6 +33,8 @@ from .. import purple
 from .. import console_client
 from .. import workflows
 from .. import runner
+from .. import techniques
+from .. import preflight as _preflight
 
 #: Arrêt gracieux — nom HISTORIQUE conservé pour les appelants existants (tests de durabilité,
 #: `_checkpoint` du watchdog console). La classe vit maintenant dans `forge.interrupt` : le moteur
@@ -78,13 +80,32 @@ def _load_actions(path):
     out = []
     for i, a in enumerate(data):
         try:
+            # `cls` et `exploit` DÉRIVÉS de la table unique, comme pour une action du cerveau : sans
+            # `cls`, une action `access_control.idor` chargée d'un fichier n'était pas reconnue comme
+            # classe de contrôle d'accès par une règle qui la lit. `id` optionnel : deux actions du
+            # même oracle sur la même URL (deux paramètres) doivent coexister.
             out.append(Action(kind=a["kind"], target=a["target"],
-                              exploit=a.get("exploit", False), destructive=a.get("destructive", False),
-                              desc=a.get("desc", ""), params=a.get("params", {})))
+                              exploit=bool(a.get("exploit", False)) or techniques.action_exploit(a["kind"]),
+                              destructive=a.get("destructive", False),
+                              desc=a.get("desc", ""), params=a.get("params", {}),
+                              cls=a.get("cls") or techniques.action_class(a["kind"]),
+                              id=str(a.get("id") or "")))
         except KeyError as e:                          # champ requis manquant -> message clair (pas un KeyError brut)
             raise SystemExit(f"actions[{i}] : champ requis manquant {e} dans {path} "
                              f"(chaque action exige 'kind' et 'target')")
     return out
+
+
+def _preflight_gate(args, scope, ledger, say):
+    """Pré-vol des sessions (forge/preflight.py) : seulement en mode `auto` — le seul où le moteur
+    tire sans approbation action par action — et seulement si `scope.auth` porte des comptes. Lève
+    SystemExit si un compte est inerte. `--no-preflight` le désactive explicitement."""
+    if getattr(args, "no_preflight", False) or getattr(args, "mode", "propose") != "auto":
+        return None
+    auth = getattr(scope, "auth", None)
+    if not isinstance(auth, dict) or not auth.get("accounts"):
+        return None
+    return _preflight.gate(scope, ledger=ledger, say=say)
 
 
 def _demo_actions(scope):
@@ -339,6 +360,7 @@ def cmd_run(args):
     memory = _make_memory(args)
     durations = _make_durations(args)
     stop = _make_stop(args, lambda line: print(line, flush=True))
+    _preflight_gate(args, scope, ledger, lambda m: print(m, flush=True))
     engine = Engine(scope, ledger=ledger, mode=args.mode, memory=memory, durations=durations,
                     stop=stop.reason, remaining=_remaining_hook(stop))
     if args.arm:
@@ -422,6 +444,7 @@ def cmd_campaign(args):
     # UNIQUEMENT sous `--console` : les deux campagnes réelles, lancées en CLI directe, n'avaient donc
     # AUCUN handler et mouraient sur le SIGTERM par défaut de Python, sans rendre ni rapport ni durées.
     stop = _make_stop(args, _progress)
+    _preflight_gate(args, scope, ledger, _progress)
     engine = Engine(scope, ledger=ledger, mode=args.mode, memory=memory, progress=_progress,
                     durations=durations, stop=stop.reason, remaining=_remaining_hook(stop))
     if args.arm:
