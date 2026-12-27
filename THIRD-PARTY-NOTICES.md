@@ -33,7 +33,20 @@ a console that calls a third-party CDN signals the ongoing engagement to that th
 - **Version**: 2.211 — the font's `name` table reads `Version 2.211`
 - **Copyright**: `Copyright 2020 The JetBrains Mono Project Authors`
 
-The two copyright notices above are the ones **read from the font itself**
+## Libre Franklin
+
+- **Location**: `console/assets/report/polices.css`,
+  `forge/report_assets/polices.css` (the same stylesheet, font included in base64)
+- **License**: SIL Open Font License 1.1 (`OFL-1.1`)
+- **Text**: [`console/assets/report/OFL-LibreFranklin.txt`](console/assets/report/OFL-LibreFranklin.txt),
+  copied in [`forge/report_assets/OFL-LibreFranklin.txt`](forge/report_assets/OFL-LibreFranklin.txt)
+- **Upstream**: <https://github.com/googlefonts/Libre-Franklin>
+- **Version**: 3.000 — the font's `name` table reads `Version 3.000`
+- **Copyright**: `Copyright 2020 The Libre Franklin Project Authors`
+- **Use**: the client report, which embeds a latin subset in WOFF2 under the
+  CSS family name `Franklin Rapport`
+
+The copyright notices above are the ones **read from the font itself**
 (`name` table, identifier 0), not inferred from the file name. Each license
 text was fetched from upstream **as is**: Inter's at commit
 `66647c0bb`, which the font declares, JetBrains Mono's at a revision where

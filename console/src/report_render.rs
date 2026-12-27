@@ -7,7 +7,7 @@
 //! (`read_finding_rows`, `campaign_notes`, `read_nonfire_verdicts`, `build_ledger_custody`).
 //! AUCUNE mutation d'état App. Re-exporté `pub(crate)` à la racine de crate (main.rs) pour que
 //! le module de tests inline (`super::*`) ET les appelants inter-modules (reports.rs →
-//! `crate::render_pdf_from_html`, `crate::sev_css_class`, `crate::REPORT_CSS`) résolvent
+//! `crate::render_pdf_from_html`, `crate::REPORT_CSS`) résolvent
 //! INCHANGÉS. Le handler /api/runs/:id/report (`run_report`) reste dans main.rs et appelle ces
 //! fonctions re-exportées.
 
@@ -16,6 +16,9 @@
 /// aucune déclaration de module racine n'a eu à bouger. Voir son en-tête pour la voie retenue (porter
 /// plutôt que déléguer) et le garde-fou de parité qui empêche la re-dérive.
 pub(crate) mod view;
+/// Mise en page commune des livrables HTML (rapport d'essai et rapport d'engagement).
+pub(crate) mod page;
+pub(crate) use page::REPORT_CSS;
 
 /// Garde-fou de la COMPTABILITÉ DES FINDINGS NON STOCKÉS — le rapport ne peut plus faire passer un
 /// total STOCKÉ pour un total ÉMIS (cf. l'en-tête du fichier pour la mesure : 499/5318 sur la
@@ -252,7 +255,7 @@ pub(crate) fn read_not_stored(job: &Value) -> view::NotStored {
 /// HTML. Le TEXTE reste écrit à UN SEUL endroit (la vue markdown) : md et HTML ne peuvent pas dériver.
 /// L'échappement HTML est fait par l'appelant, APRÈS ce nettoyage.
 fn strip_md(line: &str) -> String {
-    line.trim_start_matches("- ").replace("**", "").replace('`', "")
+    line.trim_start_matches("- ").replace("**", "").replace('`', "").replace("⚠️ ", "")
 }
 
 /// Notes d'engagement d'une campagne (table `campaign.notes`) — contexte client (cadre, ROE, objet
@@ -684,215 +687,112 @@ pub(crate) fn render_run_report_md(store: &crate::store::Store, run_id: &str, jo
     out.join("\n")
 }
 
-/// Classe CSS de badge sévérité (couleurs Aurora) pour le rapport HTML.
-pub(crate) fn sev_css_class(sev: &str) -> &'static str {
-    match sev.to_ascii_uppercase().as_str() {
-        "CRITICAL" => "sev-crit",
-        "HIGH" => "sev-high",
-        "MEDIUM" => "sev-med",
-        "LOW" => "sev-low",
-        _ => "sev-info",
-    }
-}
-
-/// LIVRABLE CLIENT — rapport d'engagement HTML BRANDÉ (thème Aurora GuatX/Forge + quetzal).
-/// Document AUTONOME (CSS inlined, imprimable, `@media print`) : page de garde, sommaire, résumé
-/// exécutif EN PROSE (scope, fenêtre, comptes par sévérité, top risques, posture, contexte
-/// Campaign.notes), findings détaillés avec evidence/PoC/FIX + CWE/CVSS SÉPARÉS, transparence ROE,
-/// couverture purple, et annexe chaîne-de-custody (head ledger, nb entrées, algo, clé publique,
-/// commande `forge ledger verify --pubkey`, attribution actor). Tout texte dynamique est échappé HTML.
+/// LIVRABLE CLIENT — rapport d'audit d'UN essai, HTML AUTONOME (style et polices embarqués, imprimable) :
+/// page de garde, résumé exécutif avec avis, sommaire, verdict, limites, constats numérotés, ce qui a
+/// été exécuté ou refusé, couverture purple, annexe d'intégrité. Mise en page : [`page`]. Tout texte
+/// dynamique est échappé HTML.
 pub(crate) fn render_run_report_html(store: &crate::store::Store, run_id: &str, job: &Value, purple: Option<&Value>, custody: &LedgerCustody) -> String {
     let e = html_escape; // alias court
-    let campaign = job.get("campaign").and_then(|v| v.as_str()).unwrap_or("");
-    let mode = job.get("mode").and_then(|v| v.as_str()).unwrap_or("—");
-    let status = job.get("status").and_then(|v| v.as_str()).unwrap_or("—");
-    let started = job.get("started").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
-        .or_else(|| job.get("ts").and_then(|v| v.as_str())).unwrap_or("—");
-    let finished = job.get("finished").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("—");
-    let started_by = job.get("started_by").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("—");
-    let targets_list: Vec<String> = job.get("targets").and_then(|v| v.as_array())
+    let js = |k: &str| job.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let campaign = js("campaign");
+    let status = js("status");
+    let started = if js("started").is_empty() { js("ts") } else { js("started") };
+    let finished = js("finished");
+    let targets: Vec<String> = job.get("targets").and_then(|v| v.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
         .unwrap_or_default();
-
     let finding_rows = read_finding_rows(store, run_id);
-    let mut by_sev: HashMap<String, i64> = HashMap::new();
-    for f in &finding_rows {
-        *by_sev.entry(f.severity.clone()).or_insert(0) += 1;
-    }
-    let notes = campaign_notes(store, campaign);
+    // RÉDACTION AVANT ÉCHAPPEMENT (`view::txt`) : `html_escape` neutralise le HTML, il ne masque AUCUN
+    // secret. Ce livrable CLIENT sortait les `Authorization: Bearer …` des PoC en clair.
+    let p = page::partage(finding_rows.iter().map(|f| page::Constat {
+        title: view::txt(&f.title), target: view::txt(&f.target), severity: f.severity.clone(),
+        classe: view::txt(&f.category), cwe: f.cwe.clone(), cvss: f.cvss_display(), mitre: f.mitre.clone(),
+        status: f.status.clone(), tool: f.tool.clone(), evidence: view::txt(&f.evidence),
+        poc: view::txt(&f.poc), fix: view::txt(&f.fix),
+    }).collect());
+    let partial = view::partial_cause(&status);
+    let reserve = partial.map(|c| format!(
+        "RAPPORT PARTIEL : essai interrompu ({c}). Ce rapport ne couvre que ce qui a été exécuté, et la part \
+         du plan réellement menée n'est pas connue de la console. Une absence de constat n'y vaut pas une \
+         absence de vulnérabilité.")).unwrap_or_default();
 
-    let mut h = String::with_capacity(16_384);
-    h.push_str("<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\">");
-    h.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
-    h.push_str(&format!("<title>Forge — rapport d'engagement {}</title>", e(run_id)));
-    h.push_str(REPORT_CSS);
-    h.push_str("</head><body>");
-
+    let mut h = String::with_capacity(128 * 1024);
+    page::tete(&mut h, "fr", &format!("Audit de sécurité, essai {run_id}"));
     // ----- barre d'actions (écran seulement) : impression / PDF -----
-    h.push_str("<div class=\"toolbar noprint\">");
-    h.push_str("<button type=\"button\" onclick=\"window.print()\">Imprimer / Enregistrer en PDF</button>");
-    h.push_str("<a class=\"btn\" href=\"?format=pdf\">Télécharger PDF</a>");
-    h.push_str("<a class=\"btn\" href=\"?format=md\">Markdown</a>");
-    h.push_str("</div>");
+    h.push_str("<div class=\"toolbar noprint\">\
+<button type=\"button\" onclick=\"window.print()\">Imprimer ou enregistrer en PDF</button>\
+<a href=\"?format=pdf\">Télécharger le PDF</a><a href=\"?format=md\">Télécharger en Markdown</a></div>");
+    let periode = if finished.is_empty() { format!("Depuis le {}", page::moment(&started)) }
+        else { format!("Du {} au {}", page::moment(&started), page::moment(&finished)) };
+    page::garde(&mut h, &page::QUETZAL.replacen("<svg ", "<svg class=\"qz\" aria-hidden=\"true\" ", 1),
+        if campaign.is_empty() { "Campagne sans nom" } else { &campaign }, &reserve, &[
+        ("Réalisé par", "GuatX Forge".into(), false),
+        ("Référence", format!("Essai {run_id}"), false),
+        ("Période", if started.is_empty() { String::new() } else { periode }, false),
+        ("Opérateur", if custody.actor.is_empty() { js("started_by") } else { custody.actor.clone() }, false),
+        ("État", if status == "done" { "Terminé".into() } else { partial.map(String::from).unwrap_or_else(|| status.clone()) }, false),
+        ("Diffusion", "Document confidentiel, diffusion restreinte au commanditaire".into(), false),
+    ]);
 
-    // ----- RAPPORT PARTIEL ? avant TOUT le reste, page de garde comprise. Un livrable client qui
-    // ressemble à un rapport complet alors que le plan n'a pas tourné en entier ferait conclure
-    // « cible saine » à un commanditaire. Aucune ligne sur un run terminé normalement.
-    let partial = view::partial_cause(status);
-    if let Some(cause) = partial {
-        h.push_str(&format!(
-            "<p class=\"posture posture-bad\">⚠️ RAPPORT PARTIEL — RUN INTERROMPU ({}). \
-             Ce rapport ne couvre QUE ce qui a tourné : une absence de finding n'y vaut pas une absence \
-             de vulnérabilité, et {}.</p>",
-            e(cause),
-            e("le nombre d'actions exécutées sur planifiées n'est pas connu de la console"),
-        ));
+    // ----- RÉSUMÉ EXÉCUTIF -----
+    h.push_str("<section id=\"exec\"><h2>Résumé exécutif</h2>");
+    let intro = if targets.is_empty() { String::new() } else { format!("L'audit a porté sur {}.", targets.join(", ")) };
+    page::synthese(&mut h, &p, partial.is_some(), true, &intro);
+    let purple_dit = purple.map(|p| p.get("plume_reachable").and_then(|v| v.as_bool()).unwrap_or(false) || p.get("error").is_some()).unwrap_or(false);
+    let mut toc = vec![("exec", "Résumé exécutif"), ("perimetre", "Périmètre et conditions"), ("verdict", "Portée des résultats"),
+        ("findings", "Constats")];
+    if !p.tenus.is_empty() {
+        toc.push(("resiste", "Ce qui a résisté"));
     }
-
-    // ----- PAGE DE GARDE (quetzal + branding) -----
-    h.push_str("<section class=\"cover\">");
-    h.push_str("<img class=\"qz\" src=\"/quetzal.svg\" alt=\"\">");
-    h.push_str("<div class=\"brand\">Guat<span class=\"x\">X</span> <span class=\"sub\">Forge</span></div>");
-    h.push_str("<h1 class=\"cover-title\">Rapport d'engagement de sécurité</h1>");
-    h.push_str(&format!("<div class=\"cover-camp\">{}</div>", e(if campaign.is_empty() { "(campagne sans nom)" } else { campaign })));
-    h.push_str("<dl class=\"cover-meta\">");
-    let cover_meta = [
-        ("Run", run_id),
-        ("Mode", mode),
-        ("Statut", status),
-        ("Fenêtre", &format!("{} → {}", started, finished)),
-        ("Opérateur", started_by),
-    ];
-    for (k, v) in cover_meta {
-        h.push_str(&format!("<dt>{}</dt><dd>{}</dd>", e(k), e(v)));
+    toc.push(("gaps", "Limites de cet audit"));
+    toc.push(("roe", "Actions exécutées, simulées ou refusées"));
+    if purple_dit {
+        toc.push(("purple", "Détection par la supervision"));
     }
-    h.push_str("</dl>");
-    h.push_str("<div class=\"cover-foot\">Document confidentiel — diffusion restreinte au commanditaire</div>");
+    toc.push(("custody", page::TITRE_ANNEXE));
+    page::sommaire(&mut h, &toc);
     h.push_str("</section>");
 
-    // ----- SOMMAIRE -----
-    h.push_str("<nav class=\"toc\"><h2>Sommaire</h2><ol>");
-    let mut toc = vec![
-        ("exec", "Résumé exécutif"),
-        ("verdict", "Verdict"),
-        ("gaps", "Couverture NON vérifiée (trous de couverture)"),
-        ("synth", "Synthèse par sévérité"),
-        ("findings", "Findings détaillés"),
-        ("roe", "Couverture & transparence (ROE)"),
-    ];
-    if purple.map(|p| p.get("plume_reachable").and_then(|v| v.as_bool()).unwrap_or(false) || p.get("error").is_some()).unwrap_or(false) {
-        toc.push(("purple", "Couverture détection (purple)"));
-    }
-    toc.push(("custody", "Annexe — chaîne de custody"));
-    for (anchor, label) in &toc {
-        h.push_str(&format!("<li><a href=\"#{}\">{}</a></li>", anchor, e(label)));
-    }
-    h.push_str("</ol></nav>");
-
-    // ----- RÉSUMÉ EXÉCUTIF (prose) -----
-    h.push_str("<section id=\"exec\" class=\"sec\"><h2>Résumé exécutif</h2>");
+    // ----- PÉRIMÈTRE -----
+    h.push_str("<section id=\"perimetre\" class=\"page\"><h2>Périmètre et conditions</h2>");
+    page::fiche(&mut h, &[
+        ("Cibles", if targets.is_empty() { "Non précisées".into() } else { targets.join(", ") }, false),
+        ("Conditions", page::mode(&js("mode")), false),
+    ]);
+    let notes = campaign_notes(store, &campaign);
     if !notes.is_empty() {
-        h.push_str(&format!("<p class=\"context\"><strong>Contexte d'engagement.</strong> {}</p>", e(&notes)));
+        h.push_str(&format!("<p>{}</p>", e(&notes)));
     }
-    let scope_phrase = if targets_list.is_empty() { "le périmètre planifié".to_string() }
-        else { format!("le périmètre {}", e(&targets_list.join(", "))) };
-    h.push_str(&format!(
-        "<p>Cet engagement a couvert {scope_phrase}, sur la fenêtre du <strong>{}</strong> au <strong>{}</strong>, en mode <code>{}</code>.</p>",
-        e(started), e(finished), e(mode),
-    ));
-    h.push_str(&format!("<p>{}</p>", e(&prose_counts(&by_sev))));
-    h.push_str(&format!("<p>{}</p>", e(&prose_top_risks(&finding_rows))));
-    let posture = prose_posture(&by_sev);
-    let posture_cls = if posture.contains("EXPOSÉE") { "posture-bad" } else if posture.contains("RENFORCER") { "posture-warn" } else if posture.contains("ACCEPTABLE") { "posture-mid" } else { "posture-good" };
-    h.push_str(&format!("<p class=\"posture {}\">{}</p>", posture_cls, e(&posture)));
     h.push_str("</section>");
 
-    // ----- VERDICT + TROUS DE COUVERTURE (miroir HTML de la tête actionnable du markdown) -----
-    // Le livrable client menait par une prose de posture et enchaînait sur la liste complète : un
-    // commanditaire ne pouvait pas lire « ce qui est actionnable » sans traverser tout le bruit, et
-    // les `skipped` — la BORNE de ce que l'absence de finding permet de conclure — n'apparaissaient
-    // nulle part. Les deux sections sont ici, dérivées des MÊMES seaux que le markdown.
+    // ----- PORTÉE : verdict chiffré, mêmes seaux que le markdown -----
     let buckets = view::bucket_findings(&finding_rows);
-    let items_expl = view::group_items(&finding_rows, &buckets.exploitable);
-    let items_qual = view::group_items(&finding_rows, &buckets.qualify);
-    h.push_str("<section id=\"verdict\" class=\"sec\"><h2>Verdict</h2>");
-    if let Some(top) = items_expl.first() {
-        let f = &finding_rows[top.rep];
-        h.push_str(&format!(
-            "<p class=\"posture posture-bad\">{} finding(s) actionnable(s) (sévérité ≥ MEDIUM ou \
-             exploitabilité prouvée). Le plus grave : [{}] {} sur {}.</p>",
-            buckets.exploitable.len(), e(&f.severity), e(&view::txt(&f.title)), e(&view::txt(&f.target)),
-        ));
+    h.push_str("<section id=\"verdict\"><h2>Portée des résultats</h2>");
+    h.push_str(&if buckets.exploitable.is_empty() {
+        "<p>Aucun constat n'est de gravité moyenne ou supérieure, et aucune exploitation n'a été prouvée.</p>".to_string()
     } else {
-        h.push_str(
-            "<p class=\"posture posture-good\">Rien d'actionnable trouvé. Aucun finding de sévérité \
-             ≥ MEDIUM, aucune exploitabilité prouvée. Ce qui suit est du signal à qualifier, des trous \
-             de couverture et du bruit de reconnaissance — présentés comme tels, sans sur-classement.</p>",
-        );
-    }
-    h.push_str("<ul class=\"plist\">");
-    for (lab, n, extra) in [
-        ("Actionnable (≥ MEDIUM ou prouvé)", buckets.exploitable.len(), format!("{} item(s) distinct(s)", items_expl.len())),
-        ("À qualifier (exploitabilité NON démontrée)", buckets.qualify.len(), format!("{} item(s) distinct(s)", items_qual.len())),
-        ("Couverture NON vérifiée (skipped)", buckets.unverified.len(), "trous de couverture, PAS du bruit".to_string()),
-        ("Bruit de reconnaissance (INFO)", buckets.recon.len(), "relégué en annexe, intégralement compté".to_string()),
-        ("Total retenu", finding_rows.len(), String::new()),
-    ] {
-        h.push_str(&format!(
-            "<li><b>{}</b> : {}{}</li>",
-            e(lab), n,
-            if extra.is_empty() { String::new() } else { format!(" — {}", e(&extra)) },
-        ));
-    }
-    // Ce que le moteur a émis et que la console n'a PAS stocké — le livrable CLIENT le dit aussi.
-    // Les puces markdown sont réutilisées telles quelles (source unique de la formulation), débarrassées
-    // de leur décor markdown : les deux formats ne peuvent pas dériver l'un de l'autre.
+        format!("<p>{} : gravité moyenne ou supérieure, ou exploitation prouvée.</p>",
+            page::pl(buckets.exploitable.len(), "constat appelle une action", "constats appellent une action"))
+    });
+    page::table(&mut h, &["Nature", "#Nombre"], &[
+        vec!["Appelle une action".into(), buckets.exploitable.len().to_string()],
+        vec!["À qualifier, exploitation non démontrée".into(), buckets.qualify.len().to_string()],
+        vec!["Vérification non aboutie".into(), buckets.unverified.len().to_string()],
+        vec!["Information de reconnaissance".into(), buckets.recon.len().to_string()],
+        vec!["Total enregistré".into(), finding_rows.len().to_string()],
+    ]);
+    // Ce que le moteur a émis et que la console n'a PAS stocké — le livrable CLIENT le dit aussi. Les
+    // puces markdown sont réutilisées (source unique de la formulation), débarrassées de leur décor.
     for line in view::not_stored_lines(read_not_stored(job), finding_rows.len()) {
-        h.push_str(&format!("<li class=\"posture-bad\">{}</li>", e(&strip_md(&line))));
-    }
-    h.push_str("</ul></section>");
-
-    h.push_str("<section id=\"gaps\" class=\"sec\"><h2>Couverture NON vérifiée (trous de couverture)</h2>");
-    if buckets.unverified.is_empty() {
-        h.push_str("<p class=\"muted\">Aucun module n'a échoué à s'exécuter : la couverture annoncée par le plan a été effectivement tentée.</p>");
-    } else {
-        // même regroupement PAR MODULE que le markdown : on réutilise le rendu texte, converti en table.
-        let mut lines: Vec<String> = Vec::new();
-        view::render_unverified(&mut lines, &finding_rows, &buckets.unverified);
-        h.push_str(&format!(
-            "<p><strong>{} finding(s) <code>skipped</code></strong> — une absence de finding sur ces \
-             classes ne vaut donc <strong>pas</strong> une absence de vulnérabilité.</p>",
-            buckets.unverified.len(),
-        ));
-        h.push_str("<table class=\"vtab\"><thead><tr><th>Module</th><th>Occurrences</th><th>Cibles</th><th>Raison(s) rapportée(s)</th></tr></thead><tbody>");
-        for l in lines.iter().filter(|l| l.starts_with("| `")) {
-            let cells: Vec<&str> = l.trim_matches('|').split('|').map(|c| c.trim()).collect();
-            if cells.len() == 4 {
-                h.push_str(&format!(
-                    "<tr><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                    e(cells[0].trim_matches('`')), e(cells[1]), e(cells[2]), e(cells[3]),
-                ));
-            }
-        }
-        h.push_str("</tbody></table>");
+        h.push_str(&format!("<p class=\"reserve\">{}</p>", e(&strip_md(&line))));
     }
     h.push_str("</section>");
 
-    // ----- SYNTHÈSE par sévérité (cartes chiffrées) -----
-    h.push_str("<section id=\"synth\" class=\"sec\"><h2>Synthèse par sévérité</h2><div class=\"sevgrid\">");
-    for s in REPORT_SEVERITIES.iter().rev() {
-        let n = by_sev.get(*s).copied().unwrap_or(0);
-        h.push_str(&format!(
-            "<div class=\"sevcard {}\"><div class=\"n\">{}</div><div class=\"l\">{}</div></div>",
-            sev_css_class(s), n, e(s),
-        ));
-    }
-    h.push_str("</div></section>");
-
-    // ----- FINDINGS détaillés -----
-    h.push_str("<section id=\"findings\" class=\"sec\"><h2>Findings détaillés</h2>");
-    // COMPTABILITÉ, imprimée : ce livrable rend TOUT (vue exhaustive) — et il le DIT, au lieu de
-    // laisser le lecteur supposer qu'il ne manque rien.
+    // ----- CONSTATS -----
+    h.push_str("<section id=\"findings\"><h2>Constats</h2>");
+    page::constats(&mut h, &p);
+    // COMPTABILITÉ, imprimée : ce livrable rend TOUT (constats ici, attaques vaines et vérifications non
+    // abouties dans les deux parties suivantes) — et il le DIT.
     {
         let keep: Vec<usize> = buckets.exploitable.iter()
             .chain(buckets.qualify.iter())
@@ -903,75 +803,58 @@ pub(crate) fn render_run_report_html(store: &crate::store::Store, run_id: &str, 
         let mut acct: Vec<String> = Vec::new();
         view::render_annex_accounting(&mut acct, &plan);
         view::render_annex_not_stored_bound(&mut acct, read_not_stored(job), plan.total);
-        let text = acct.join(" ").trim_start_matches("> ").replace("> ", " ");
-        h.push_str(&format!("<p class=\"muted\">{}</p>", e(text.trim())));
+        let text = strip_md(acct.join(" ").trim_start_matches("> ")).replace("> ", " ");
+        h.push_str(&format!("<p class=\"petit\">{}</p>", e(text.trim())));
     }
-    if finding_rows.is_empty() {
-        h.push_str("<p class=\"muted\">Aucun finding retenu.</p>");
-    }
-    for f in &finding_rows {
-        h.push_str("<article class=\"finding\">");
-        h.push_str(&format!(
-            "<h3><span class=\"sevbadge {}\">{}</span> {} <span class=\"tgt\">{}</span></h3>",
-            sev_css_class(&f.severity), e(&f.severity), e(&f.title), e(&f.target),
-        ));
-        // taxonomie : CWE / CVSS / ATT&CK SÉPARÉS.
-        h.push_str("<div class=\"taxo\">");
-        h.push_str(&format!("<span class=\"chip\"><b>CWE</b> {}</span>", e(dash_or(&f.cwe))));
-        h.push_str(&format!("<span class=\"chip\"><b>CVSS</b> {}</span>", e(dash_or(&f.cvss_display()))));
-        h.push_str(&format!("<span class=\"chip\"><b>ATT&amp;CK</b> {}</span>", e(dash_or(&f.mitre))));
-        h.push_str(&format!("<span class=\"chip\"><b>Catégorie</b> {}</span>", e(dash_or(&f.category))));
-        h.push_str(&format!("<span class=\"chip\"><b>Statut</b> {}</span>", e(dash_or(&f.status))));
-        h.push_str(&format!("<span class=\"chip\"><b>Outil</b> {}</span>", e(dash_or(&f.tool))));
-        h.push_str("</div>");
-        // RÉDACTION AVANT ÉCHAPPEMENT : `html_escape` neutralise le HTML, il ne masque AUCUN secret.
-        // Ce livrable CLIENT sortait donc les `Authorization: Bearer …` / clefs des PoC en clair, comme
-        // le markdown (même cause, même correctif : la surface unique `crate::redact`).
-        if !f.evidence.is_empty() {
-            h.push_str(&format!("<div class=\"fld\"><div class=\"k\">Evidence</div><pre>{}</pre></div>", e(&view::txt(&f.evidence))));
-        }
-        if !f.poc.is_empty() {
-            h.push_str(&format!("<div class=\"fld\"><div class=\"k\">PoC</div><pre>{}</pre></div>", e(&view::txt(&f.poc))));
-        }
-        // FIX (maintenant rempli) — mis en avant comme remédiation.
-        if !f.fix.is_empty() {
-            h.push_str(&format!("<div class=\"fld fix\"><div class=\"k\">Remédiation</div><div class=\"v\">{}</div></div>", e(&view::txt(&f.fix))));
-        }
-        h.push_str("</article>");
+    h.push_str("</section>");
+    page::resiste(&mut h, &p);
+
+    // ----- LIMITES (trous de couverture) : d'abord par module, puis une par une -----
+    h.push_str("<section id=\"gaps\"><h2>Limites de cet audit</h2>");
+    h.push_str(page::PORTEE);
+    if buckets.unverified.is_empty() {
+        h.push_str("<p>Aucun module n'a échoué à s'exécuter : la couverture annoncée par le plan a été effectivement tentée.</p>");
+    } else {
+        let mut lines: Vec<String> = Vec::new();
+        view::render_unverified(&mut lines, &finding_rows, &buckets.unverified);
+        let rows: Vec<Vec<String>> = lines.iter().filter(|l| l.starts_with("| `"))
+            .map(|l| l.trim_matches('|').split('|').map(|c| c.trim().to_string()).collect::<Vec<_>>())
+            .filter(|c| c.len() == 4)
+            .map(|c| vec![page::code(c[0].trim_matches('`')), e(&c[1]), e(&strip_md(&c[2])), e(&strip_md(&c[3]))])
+            .collect();
+        page::table(&mut h, &["Module", "#Occurrences", "Cibles", "Raison"], &rows);
+        page::manques(&mut h, &p);
     }
     h.push_str("</section>");
 
     // ----- TRANSPARENCE ROE (anti-masquage) -----
-    h.push_str("<section id=\"roe\" class=\"sec\"><h2>Couverture &amp; transparence (ROE / anti-masquage)</h2>");
-    let geti = |k: &str| job.get(k).and_then(|v| v.as_i64()).unwrap_or(0);
-    h.push_str("<div class=\"roegrid\">");
-    for (lab, k) in [("Tirées (FIRE)", "fired"), ("Simulées (DRY_RUN)", "dry_run"), ("Refusées (VETO)", "vetoed"), ("Erreurs / skips", "errors")] {
-        h.push_str(&format!("<div class=\"roebox\"><div class=\"n\">{}</div><div class=\"l\">{}</div></div>", geti(k), e(lab)));
-    }
-    h.push_str("</div>");
-    // détail des verdicts non-FIRE.
+    h.push_str("<section id=\"roe\"><h2>Actions exécutées, simulées ou refusées</h2>\
+<p>Chaque action est soumise à des règles d'engagement avant d'être lancée.</p>");
+    let geti = |k: &str| job.get(k).and_then(|v| v.as_i64()).unwrap_or(0).to_string();
+    page::table(&mut h, &["Décision", "#Actions"], &[
+        vec!["Exécutées".into(), geti("fired")],
+        vec!["Simulées, sans envoi".into(), geti("dry_run")],
+        vec!["Refusées par les règles d'engagement".into(), geti("vetoed")],
+        vec!["En erreur ou ignorées".into(), geti("errors")],
+    ]);
     let verdicts = read_nonfire_verdicts(store, run_id);
     if !verdicts.is_empty() {
-        h.push_str("<table class=\"vtab\"><thead><tr><th>Verdict</th><th>Kind</th><th>Cible</th><th>Raisons</th></tr></thead><tbody>");
-        for (verdict, kind, target, reasons) in &verdicts {
-            h.push_str(&format!(
-                "<tr><td><span class=\"vbadge\">{}</span></td><td><code>{}</code></td><td><code>{}</code></td><td>{}</td></tr>",
-                e(verdict), e(kind), e(target), e(reasons),
-            ));
-        }
-        h.push_str("</tbody></table>");
+        let rows: Vec<Vec<String>> = verdicts.iter().map(|(verdict, kind, target, reasons)| vec![
+            e(match verdict.as_str() { "DRY_RUN" => "Simulée", "VETO" => "Refusée", v => v }),
+            page::code(kind), e(target), e(reasons),
+        ]).collect();
+        page::table(&mut h, &["Décision", "Module", "Cible", "Raison"], &rows);
     }
-    // classes jamais tentées + déférées budget.
     if let Some(gaps) = job.get("coverage_gaps").and_then(|g| g.as_object()).filter(|g| !g.is_empty()) {
-        h.push_str("<h3>Classes jamais tentées</h3><ul>");
+        h.push_str("<h3>Classes de faille jamais tentées</h3><ul>");
         for (tgt, miss) in gaps {
             let list = miss.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_else(|| miss.to_string());
-            h.push_str(&format!("<li><code>{}</code> : {}</li>", e(tgt), e(&list)));
+            h.push_str(&format!("<li>{} : {}</li>", page::code(tgt), e(&list)));
         }
         h.push_str("</ul>");
     }
     if let Some(skipped) = job.get("skipped_budget").and_then(|s| s.as_array()).filter(|s| !s.is_empty()) {
-        h.push_str("<h3>Déférées (budget)</h3><ul>");
+        h.push_str("<h3>Reportées faute de budget</h3><ul>");
         for a in skipped {
             h.push_str(&format!("<li>{}</li>", e(&cell_string(a))));
         }
@@ -984,35 +867,13 @@ pub(crate) fn render_run_report_html(store: &crate::store::Store, run_id: &str, 
         render_purple_section_html(&mut h, p);
     }
 
-    // ----- ANNEXE chaîne-de-custody -----
-    h.push_str("<section id=\"custody\" class=\"sec\"><h2>Annexe — chaîne de custody</h2>");
-    h.push_str("<p class=\"muted\">Preuve d'intégrité de l'audit : chaîne de hachage SHA-256 du ledger d'engagement (chaque acte chaîné au précédent). L'attribution ci-dessous est la source de vérité du lot comptes (login résolu).</p>");
-    h.push_str("<dl class=\"custody\">");
-    let integrity = if custody.chain_ok { "VALIDE (chaîne SHA-256 recalculée, chaînage cohérent)".to_string() }
-        else { format!("ROMPUE — {}", if custody.why.is_empty() { "intégrité non vérifiée".into() } else { custody.why.clone() }) };
-    let actor_disp = if custody.actor.is_empty() { "—".to_string() }
-        else if custody.high_impact { format!("{} (opt-in HAUT-IMPACT honoré — run armé)", custody.actor) }
-        else { custody.actor.clone() };
-    let mut custody_rows = vec![
-        ("Ledger", custody.path.clone()),
-        ("Entrées", custody.entries.to_string()),
-        ("Algorithme", if custody.alg.is_empty() { "—".into() } else { custody.alg.clone() }),
-        ("Head (dernier hash)", if custody.head.is_empty() { "—".into() } else { custody.head.clone() }),
-        ("Intégrité", integrity),
-        ("Attribution (acteur)", actor_disp),
-    ];
-    if !custody.pubkey.is_empty() {
-        custody_rows.push(("Clé publique (Ed25519)", custody.pubkey.clone()));
-    }
-    for (k, v) in &custody_rows {
-        h.push_str(&format!("<dt>{}</dt><dd><code>{}</code></dd>", e(k), e(v)));
-    }
-    h.push_str("</dl>");
-    let pk = if custody.pubkey.is_empty() { "<clé_publique_hex>".to_string() } else { custody.pubkey.clone() };
-    h.push_str("<p class=\"muted\">Vérification externe par un tiers, sans aucun secret (clé publique seule) :</p>");
-    h.push_str(&format!("<pre class=\"cmd\">forge ledger verify --ledger {} --pubkey {}</pre>", e(&custody.path), e(&pk)));
-    h.push_str("</section>");
-
+    // ----- ANNEXE chaîne de custody -----
+    page::journal(&mut h, &page::Journal {
+        path: &custody.path, entries: custody.entries as i64, alg: &custody.alg, head: &custody.head,
+        chain_ok: custody.chain_ok, why: &custody.why, pubkey: &custody.pubkey,
+        acteur: if custody.high_impact { format!("{} (actions à fort impact autorisées pour cet essai)", custody.actor) }
+            else { custody.actor.clone() },
+    });
     h.push_str("</body></html>");
     h
 }
@@ -1044,172 +905,31 @@ pub(crate) fn read_nonfire_verdicts(store: &crate::store::Store, run_id: &str) -
     .unwrap_or_default()
 }
 
-/// Section HTML « Couverture détection (purple) » — miroir HTML de render_purple_section.
+/// Section HTML « Détection par la supervision » — miroir HTML de render_purple_section.
 /// FAIL-OPEN LISIBLE : si Plume injoignable, on l'indique et on n'invente aucune couverture.
 pub(crate) fn render_purple_section_html(h: &mut String, p: &Value) {
-    let e = html_escape;
-    h.push_str("<section id=\"purple\" class=\"sec\"><h2>Couverture détection (purple)</h2>");
-    let reachable = p.get("plume_reachable").and_then(|v| v.as_bool()).unwrap_or(false);
-    if !reachable {
+    h.push_str("<section id=\"purple\"><h2>Détection par la supervision</h2>");
+    if !p.get("plume_reachable").and_then(|v| v.as_bool()).unwrap_or(false) {
         // AUTONOME (standalone) : aucune source configurée -> état NORMAL (Forge n'en DÉPEND pas), pas une panne.
         if p.get("source_configured").and_then(|v| v.as_bool()) == Some(false) {
-            h.push_str("<p class=\"muted\">Aucune source de détection configurée — Forge fonctionne en autonome (standalone). \
-Connectez une source (Plume / CrowdSec / FortiGate / Elastic / fichier…) pour activer la boucle purple. Aucune couverture inventée.</p></section>");
+            h.push_str("<p>Aucune source de détection n'était configurée, Forge a fonctionné en autonome. Ce rapport \
+ne dit donc pas si ces attaques auraient été détectées.</p></section>");
             return;
         }
         let why = p.get("error").and_then(|v| v.as_str()).unwrap_or("source de détection injoignable");
-        h.push_str(&format!("<p class=\"muted\">Mesure indisponible (fail-open) : {}. Aucune couverture inventée.</p></section>", e(why)));
+        h.push_str(&format!("<p>La détection n'a pas pu être mesurée : {}. Aucune couverture n'est supposée.</p></section>", html_escape(why)));
         return;
     }
-    let fired = p.get("techniques_fired").and_then(|v| v.as_i64()).unwrap_or(0);
-    let detected = p.get("techniques_detected").and_then(|v| v.as_i64()).unwrap_or(0);
-    let approx = p.get("techniques_parent_approx").and_then(|v| v.as_i64()).unwrap_or(0);
-    let missed = p.get("techniques_missed").and_then(|v| v.as_i64()).unwrap_or(0);
+    page::detection(h, p);
     let rate = p.get("detection_rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let mttd_avg = p.get("mttd_avg_secs").and_then(|v| v.as_f64());
-    let mttd_max = p.get("mttd_max_secs").and_then(|v| v.as_i64());
-    h.push_str("<ul class=\"plist\">");
-    h.push_str(&format!("<li><b>Techniques tirées (red)</b> : {}</li>", fired));
-    h.push_str(&format!("<li><b>Détectées EXACTEMENT par le SOC (blue)</b> : {} · <b>Taux</b> : {:.0}%</li>", detected, rate * 100.0));
-    h.push_str(&format!("<li><b>Couverture parente approximative</b> (non comptée dans le taux) : {}</li>", approx));
-    h.push_str(&format!("<li><b>Trous de détection</b> : {}</li>", missed));
-    h.push_str(&format!(
-        "<li><b>MTTD moyen</b> : {} · <b>MTTD max</b> : {} <span class=\"muted\">(détections exactes uniquement)</span></li>",
-        mttd_avg.map(|m| format!("{m:.0}s")).unwrap_or_else(|| "—".into()),
-        mttd_max.map(|m| format!("{m}s")).unwrap_or_else(|| "—".into()),
-    ));
-    h.push_str("</ul>");
-    if let Some(arr) = p.get("missed").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) {
-        h.push_str("<h3>Techniques NON détectées (trous SOC)</h3><ul>");
-        for m in arr {
-            let mitre = m.get("mitre").and_then(|v| v.as_str()).unwrap_or("?");
-            let fires = m.get("fires").and_then(|v| v.as_i64()).unwrap_or(0);
-            h.push_str(&format!("<li><code>{}</code> (tirée {}×) — aucune alerte SOC</li>", e(mitre), fires));
-        }
-        h.push_str("</ul>");
-    }
-    // ANGLES MORTS NOMMÉS (miroir HTML de render_purple_section) — jamais fondus dans « détecté ».
-    if let Some(arr) = p.get("parent_approx").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) {
-        h.push_str("<h3>Couverture parente approximative (angle mort — NON comptée comme détectée)</h3><ul>");
-        for a in arr {
-            let mitre = a.get("mitre").and_then(|v| v.as_str()).unwrap_or("?");
-            let parent = a.get("parent").and_then(|v| v.as_str()).unwrap_or("?");
-            let fires = a.get("fires").and_then(|v| v.as_i64()).unwrap_or(0);
-            let pc = a.get("parent_alert_count").and_then(|v| v.as_i64()).unwrap_or(0);
-            h.push_str(&format!(
-                "<li><code>{}</code> (tirée {}×) — aucune règle sur CETTE sous-technique ; seule la parente <code>{}</code> alerte ({} alerte(s)). Une règle parente générique ne prouve pas la couverture de ce vecteur.</li>",
-                e(mitre), fires, e(parent), pc,
-            ));
-        }
-        h.push_str("</ul>");
-    }
-    if let Some(arr) = p.get("detected").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) {
-        h.push_str("<h3>Techniques détectées EXACTEMENT (avec MTTD)</h3><ul>");
-        for d in arr {
-            let mitre = d.get("mitre").and_then(|v| v.as_str()).unwrap_or("?");
-            let alert_count = d.get("alert_count").and_then(|v| v.as_i64()).unwrap_or(0);
-            let mttd = d.get("mttd_secs").and_then(|v| v.as_i64());
-            h.push_str(&format!(
-                "<li><code>{}</code> — {} alerte(s), MTTD {}</li>",
-                e(mitre), alert_count, mttd.map(|m| format!("{m}s")).unwrap_or_else(|| "—".into()),
-            ));
-        }
-        h.push_str("</ul>");
-    }
+    let secs = |v: Option<String>| v.unwrap_or_else(|| "non mesuré".into());
+    page::fiche(h, &[
+        ("Taux de détection", format!("{:.0} %, détections exactes uniquement", rate * 100.0), false),
+        ("Délai moyen", secs(p.get("mttd_avg_secs").and_then(|v| v.as_f64()).map(|m| format!("{m:.0} s"))), false),
+        ("Délai maximal", secs(p.get("mttd_max_secs").and_then(|v| v.as_i64()).map(|m| format!("{m} s"))), false),
+    ]);
     h.push_str("</section>");
 }
-
-/// CSS du rapport HTML brandé — thème Aurora (palette GuatX/Forge), inliné pour un document AUTONOME.
-/// `@media print` : page de garde isolée, sauts de page propres, masquage de la barre d'actions,
-/// couleurs forcées (print-color-adjust) pour que les badges/posture restent lisibles en PDF.
-pub(crate) const REPORT_CSS: &str = "<style>\n\
-:root{--bg:#070b13;--card:#0c1422;--card2:#0a111d;--bd:#16202e;--hd:#eaf2fb;--fg:#cdd9e6;--mut:#8aa0b4;\
---acc:#2dd4bf;--acc-ink:#04201c;--acc-bg:#2dd4bf1a;--b1:#7ce8c3;--b2:#ffd9a3;--b3:#ffb3ab;\
---crit:#ff6b6b;--high:#ffa94d;--med:#ffd43b;--low:#74c0fc;--info:#8aa0b4;\
---sans:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace}\n\
-*{box-sizing:border-box}\n\
-body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);line-height:1.6;font-size:14px;\
-max-width:920px;margin:0 auto;padding:0 28px 64px}\n\
-body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.16;filter:blur(48px);\
-background:radial-gradient(42vw 42vw at 6% -8%,var(--b1),transparent 62%),\
-radial-gradient(38vw 38vw at 102% 10%,var(--b2),transparent 62%),\
-radial-gradient(36vw 36vw at 44% 116%,var(--b3),transparent 62%)}\n\
-h1,h2,h3{color:var(--hd);font-weight:700;line-height:1.25}\n\
-h2{font-size:20px;margin:32px 0 12px;padding-bottom:7px;border-bottom:1px solid var(--bd)}\n\
-h3{font-size:15px;margin:18px 0 8px}\n\
-code{font-family:var(--mono);font-size:.92em;background:var(--card2);border:1px solid var(--bd);border-radius:5px;padding:1px 5px;color:var(--acc)}\n\
-pre{font-family:var(--mono);font-size:12px;background:var(--card2);border:1px solid var(--bd);border-radius:8px;padding:10px 12px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;color:var(--fg)}\n\
-.muted{color:var(--mut)}\n\
-.toolbar{display:flex;gap:10px;padding:16px 0;position:sticky;top:0;z-index:9}\n\
-.toolbar button,.toolbar .btn{font-family:var(--sans);font-size:13px;background:var(--acc);color:var(--acc-ink);\
-border:0;border-radius:9px;padding:8px 16px;cursor:pointer;font-weight:700;text-decoration:none}\n\
-.toolbar .btn{background:var(--card);color:var(--fg);border:1px solid var(--bd);font-weight:500}\n\
-.cover{min-height:88vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px 0}\n\
-.cover .qz{width:128px;height:128px;filter:drop-shadow(0 6px 24px rgba(45,212,191,.25))}\n\
-.cover .brand{font-size:34px;font-weight:800;letter-spacing:-.02em;margin-top:14px;color:var(--hd)}\n\
-.cover .brand .x{color:var(--acc)}\n\
-.cover .brand .sub{font-size:18px;font-weight:600;color:var(--mut);margin-left:6px}\n\
-.cover-title{font-size:30px;margin:24px 0 6px}\n\
-.cover-camp{font-size:18px;color:var(--acc);font-weight:600;margin-bottom:26px}\n\
-.cover-meta{display:grid;grid-template-columns:auto auto;gap:5px 18px;font-size:14px;margin:0 auto;text-align:left}\n\
-.cover-meta dt{color:var(--mut);font-weight:600}.cover-meta dd{margin:0;color:var(--fg);font-family:var(--mono);font-size:13px}\n\
-.cover-foot{margin-top:34px;font-size:12px;color:var(--mut);letter-spacing:.04em;text-transform:uppercase}\n\
-.toc{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px 22px;margin:28px 0}\n\
-.toc h2{border:0;margin:0 0 6px;font-size:16px}\n\
-.toc ol{margin:0;padding-left:20px}.toc a{color:var(--fg);text-decoration:none}.toc a:hover{color:var(--acc)}\n\
-.sec{margin-top:8px}\n\
-.context{background:var(--acc-bg);border-left:3px solid var(--acc);border-radius:0 8px 8px 0;padding:10px 14px}\n\
-.posture{font-weight:700;border-radius:8px;padding:11px 14px;margin-top:14px}\n\
-.posture-bad{background:rgba(255,107,107,.14);border:1px solid var(--crit);color:var(--crit)}\n\
-.posture-warn{background:rgba(255,169,77,.14);border:1px solid var(--high);color:var(--high)}\n\
-.posture-mid{background:rgba(255,212,59,.12);border:1px solid var(--med);color:var(--med)}\n\
-.posture-good{background:var(--acc-bg);border:1px solid var(--acc);color:var(--acc)}\n\
-.sevgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}\n\
-.sevcard{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px 8px;text-align:center}\n\
-.sevcard .n{font-size:26px;font-weight:800;line-height:1}.sevcard .l{font-size:11px;color:var(--mut);margin-top:5px;text-transform:uppercase;letter-spacing:.05em}\n\
-.sevcard.sev-crit{border-color:var(--crit)}.sevcard.sev-crit .n{color:var(--crit)}\n\
-.sevcard.sev-high{border-color:var(--high)}.sevcard.sev-high .n{color:var(--high)}\n\
-.sevcard.sev-med{border-color:var(--med)}.sevcard.sev-med .n{color:var(--med)}\n\
-.sevcard.sev-low{border-color:var(--low)}.sevcard.sev-low .n{color:var(--low)}\n\
-.finding{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px 18px;margin:14px 0;break-inside:avoid}\n\
-.finding h3{margin:0 0 10px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}\n\
-.finding .tgt{font-family:var(--mono);font-size:12px;color:var(--mut);font-weight:500}\n\
-.sevbadge{font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.04em;padding:3px 9px;border-radius:20px;text-transform:uppercase}\n\
-.sevbadge.sev-crit{background:var(--crit);color:#1a0606}.sevbadge.sev-high{background:var(--high);color:#241201}\n\
-.sevbadge.sev-med{background:var(--med);color:#241f01}.sevbadge.sev-low{background:var(--low);color:#031424}.sevbadge.sev-info{background:var(--info);color:#06101a}\n\
-.taxo{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px}\n\
-.chip{font-size:12px;background:var(--card2);border:1px solid var(--bd);border-radius:7px;padding:3px 9px;color:var(--fg)}\n\
-.chip b{color:var(--mut);font-weight:600;margin-right:4px;font-size:11px;text-transform:uppercase;letter-spacing:.03em}\n\
-.fld{margin:9px 0}.fld .k{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em;font-weight:700;margin-bottom:3px}\n\
-.fld.fix .v{background:var(--acc-bg);border:1px solid color-mix(in srgb,var(--acc) 30%,transparent);border-radius:8px;padding:9px 12px;color:var(--hd)}\n\
-.roegrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}\n\
-.roebox{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;text-align:center}\n\
-.roebox .n{font-size:22px;font-weight:800;color:var(--hd)}.roebox .l{font-size:11px;color:var(--mut);margin-top:4px}\n\
-.vtab,.custody dl{width:100%}\n\
-.vtab{border-collapse:collapse;font-size:13px;margin:8px 0}\n\
-.vtab th,.vtab td{border:1px solid var(--bd);padding:6px 10px;text-align:left;vertical-align:top}\n\
-.vtab th{background:var(--card2);color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.04em}\n\
-.vbadge{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--high)}\n\
-.plist{margin:6px 0;padding-left:20px}.plist b{color:var(--mut);font-weight:600}\n\
-dl.custody{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px}\n\
-dl.custody dt{color:var(--mut);font-weight:600}dl.custody dd{margin:0;word-break:break-all}\n\
-pre.cmd{border-color:var(--acc);color:var(--acc)}\n\
-@media print{\n\
-@page{margin:16mm}\n\
-:root,body{background:#fff!important;color:#1a2330!important}\n\
-*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}\n\
-body{max-width:none;padding:0}body::before{display:none}\n\
-.noprint,.toolbar{display:none!important}\n\
-.cover{min-height:auto;page-break-after:always;padding:18mm 0}\n\
-.cover .brand,.cover-title,h1,h2,h3{color:#0c1a16!important}\n\
-.toc{page-break-after:always}\n\
-.sec,.finding{break-inside:avoid}\n\
-h2{page-break-after:avoid}\n\
-.finding,.sevcard,.roebox,.toc,.context,.posture,pre,.vtab th{background:#f6f8f7!important}\n\
-code,.chip{background:#eef2f0!important;color:#0a6b56!important}\n\
-.posture-good,pre.cmd{color:#0a6b56!important}\n\
-}\n\
-</style>";
 
 /// Section markdown « Couverture détection (purple) » du rapport : detected / missed / MTTD.
 /// FAIL-OPEN LISIBLE : si `plume_reachable=false`, on l'indique explicitement et on n'affiche

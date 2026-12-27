@@ -635,30 +635,32 @@ sys.stdout.write(R.build_report(e))
         drop(store);
         // structure & branding
         assert!(html.starts_with("<!doctype html>"), "document HTML autonome");
-        assert!(html.contains("Guat<span class=\"x\">X</span>"), "branding GuatX");
-        assert!(html.contains("/quetzal.svg"), "quetzal sur la page de garde");
+        assert!(html.contains("GuatX Forge"), "auteur du rapport nommé");
+        // le quetzal est EMBARQUÉ : un `src="/quetzal.svg"` cassait dès que le fichier quittait la console.
+        assert!(html.contains("<svg class=\"qz\""), "quetzal sur la page de garde");
+        assert!(!html.contains("src=\"/"), "aucune ressource servie par la console");
         assert!(html.contains("@media print"), "CSS print fourni");
         assert!(html.contains("class=\"toc\""), "sommaire présent");
         // executive summary en prose + contexte Campaign.notes
         assert!(html.contains("Résumé exécutif"), "section résumé exécutif");
         assert!(html.contains("Pentest grey-box autorisé"), "Campaign.notes branchées dans le contexte");
-        assert!(html.contains("posture"), "posture rendue");
+        assert!(html.contains("Avis : défavorable en l&#39;état."), "avis d'audit rendu");
         // CWE/CVSS SÉPARÉS + FIX
-        assert!(html.contains("CWE</b> CWE-639"), "CWE rendu séparément");
+        assert!(html.contains("<td>access_control, CWE-639</td>"), "type et CWE rendus");
         assert!(html.contains("8.1"), "CVSS score rendu");
-        assert!(html.contains("Remédiation") && html.contains("Contrôle ownership serveur"), "FIX rendu");
+        assert!(html.contains("<h4>Correction</h4>") && html.contains("Contrôle ownership serveur"), "FIX rendu");
         // anti-injection : le titre hostile est échappé, pas exécutable
         assert!(html.contains("&lt;b&gt;IDOR&lt;/b&gt;"), "titre hostile échappé");
         assert!(!html.contains("<b>IDOR</b>"), "pas de balise hostile brute");
         // annexe chaîne-de-custody
-        assert!(html.contains("Annexe — chaîne de custody"), "annexe custody");
+        assert!(html.contains("Annexe : intégrité du journal des essais") && html.contains("chaîne de custody"), "annexe custody");
         assert!(html.contains("forge ledger verify --ledger") && html.contains("--pubkey"), "commande de vérif externe");
-        assert!(html.contains("VALIDE"), "intégrité de la chaîne recalculée");
-        assert!(html.contains("alice") && html.contains("HAUT-IMPACT"), "attribution actor + opt-in haut-impact");
+        assert!(html.contains("Valide, chaîne recalculée"), "intégrité de la chaîne recalculée");
+        assert!(html.contains("alice") && html.contains("fort impact"), "attribution actor + opt-in haut-impact");
         // --- MÊMES INVARIANTS QUE LE MARKDOWN (le livrable client ne peut pas être moins honnête) ---
         // verdict chiffré en tête, avant la liste complète ; trous de couverture ; comptabilité imprimée.
         assert!(html.contains("id=\"verdict\""), "section Verdict absente du livrable client");
-        assert!(html.contains("finding(s) actionnable(s)"), "verdict chiffré absent");
+        assert!(html.contains("1 constat appelle une action"), "verdict chiffré absent");
         assert!(html.contains("id=\"gaps\""), "section « Couverture NON vérifiée » absente");
         assert!(html.contains("émis au total"), "comptabilité de l'annexe non imprimée");
         assert!(
@@ -688,12 +690,11 @@ sys.stdout.write(R.build_report(e))
             (job, html)
         };
         assert_eq!(job.get("status").and_then(|v| v.as_str()), Some("timeout"));
-        assert!(html.contains("RAPPORT PARTIEL — RUN INTERROMPU"), "bannière de partialité absente du HTML");
-        // NB : `cover-title` apparaît AUSSI dans le CSS inliné du `<head>` — on ancre donc sur la
-        // balise elle-même, sinon l'assertion comparerait la bannière à une règle de style.
+        assert!(html.contains("RAPPORT PARTIEL : essai interrompu"), "bannière de partialité absente du HTML");
+        // La réserve est SUR la page de garde (première page imprimée), donc avant tout résultat.
         assert!(
-            html.find("RAPPORT PARTIEL").unwrap() < html.find("<h1 class=\"cover-title\">").unwrap(),
-            "la bannière doit précéder la page de garde"
+            html.find("RAPPORT PARTIEL").unwrap() < html.find("<h2>Résumé exécutif</h2>").unwrap(),
+            "la réserve doit précéder le résumé exécutif, qu'elle borne"
         );
         assert!(
             !html.contains("SUPERSECRETVALUE"),
