@@ -260,7 +260,7 @@ class IdorDifferential(_ContentTypedOracle, ScopeGuardedOracle):
             # rien du contrôle d'accès (elle ne fait que refléter une requête non authentifiée).
             if self.auth_inert((r_att[0], r_att[1]), (r_anon[0], r_anon[1])):
                 findings.append(self.auth_dead(
-                    target=url, label=attacker_label, why=self.WHY_INERT,
+                    target=url, label=attacker_label, why=self.WHY_INERT, status=r_anon[0],
                     title="IDOR non testé — matériel d'authentification de l'attaquant SANS EFFET",
                     poc=self.dry(action)))
                 continue
@@ -475,7 +475,7 @@ class IdorDifferential(_ContentTypedOracle, ScopeGuardedOracle):
                 (ru[0], ru[1]))
             if inert is not None:
                 findings.append(self.auth_dead(
-                    target=url, label=inert, why=self.WHY_INERT,
+                    target=url, label=inert, why=self.WHY_INERT, status=ru[0],
                     title="IDOR non testé — matériel d'authentification SANS EFFET (différentiel 2 comptes)",
                     poc=self.dry(action)))
                 continue
@@ -687,7 +687,7 @@ class PrivEsc(_ContentTypedOracle, ScopeGuardedOracle):
                 (r_anon[0], r_anon[1]))
             if inert is not None:
                 findings.append(self.auth_dead(
-                    target=url, label=inert, why=self.WHY_INERT,
+                    target=url, label=inert, why=self.WHY_INERT, status=r_anon[0],
                     title="Privesc non testée — matériel d'authentification SANS EFFET",
                     poc=self.dry(action)))
                 continue
