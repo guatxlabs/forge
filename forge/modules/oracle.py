@@ -87,7 +87,7 @@ def _host_of(url):
         return ""
 
 
-def _peek_error_body(err):
+def _peek_error_body(err, limit=None):
     """Prélèvement BORNÉ (`_ERROR_BODY_PEEK`) du corps d'une `HTTPError`, **à des fins de
     classification uniquement**. Ne lève JAMAIS ('' si le flux est fermé/absent/illisible).
 
@@ -100,7 +100,7 @@ def _peek_error_body(err):
     un mur. On lit donc ce corps ICI, on s'en sert POUR JUGER, et on ne le rend PAS : le contrat
     public de `_http` (corps vide sur HTTPError) reste BYTE-IDENTIQUE pour les ~19 oracles."""
     try:
-        return err.read(_ERROR_BODY_PEEK).decode("utf-8", "replace")
+        return err.read(limit or _ERROR_BODY_PEEK).decode("utf-8", "replace")
     except Exception:            # noqa: BLE001 (flux déjà consommé/fermé : aucune importance)
         return ""
 
@@ -482,13 +482,17 @@ class Oracle(Module):
     # --- câblage HTTP partagé (les `_fetch` concrets adaptent la forme du tuple retourné) ---
     @staticmethod
     def _http(url, *, headers=None, timeout=15, method="GET", data=None, maxlen=200000,
-              follow_redirects=False):
+              follow_redirects=False, error_body=False):
         """Requête urllib partagée -> (status, body, resp_headers).
 
         - succès        : (r.status, corps décodé tronqué à maxlen, r.headers) ;
         - HTTPError     : (e.code, "", e.headers | None) — corps vide, en-têtes si disponibles ;
         - erreur transport (réseau hostile) : (None, "", None) — on ne crashe jamais.
         Chaque oracle en dérive sa propre forme (content-type, dict d'en-têtes…) dans son `_fetch`.
+
+        `error_body` — DÉFAUT False (contrat historique : corps vide sur HTTPError). À True, le corps de
+        la réponse d'erreur est rendu, borné à `maxlen` : un 403/500 peut porter la donnée d'un tiers
+        (`forge.differential`).
 
         `follow_redirects` — DÉFAUT False (garde-fou de SÛRETÉ) : une 3xx N'EST PAS suivie et remonte
         telle quelle (HTTPError, `Location` intact — ce que lisent les oracles open-redirect/OAuth/
@@ -614,12 +618,13 @@ class Oracle(Module):
             # l'interstitiel de défi — puis on rend le corps VIDE comme avant. Le corps prélevé ne
             # sort JAMAIS d'ici : contrat public de `_http` inchangé, byte pour byte.
             err_headers = getattr(e, "headers", None)
-            _witness(e.code, _peek_error_body(e), err_headers, cur_url, store)
+            err_body = _peek_error_body(e, maxlen if error_body else None)
+            _witness(e.code, err_body, err_headers, cur_url, store)
             # pas de suivi (défaut, hors-scope, sans scope lié, ou budget épuisé) : réponse telle quelle.
             try:
-                return e.code, "", e.headers
+                return e.code, (err_body if error_body else ""), e.headers
             except Exception:            # noqa: BLE001
-                return e.code, "", None
+                return e.code, (err_body if error_body else ""), None
         return None, "", None                # budget de redirections épuisé (défense en profondeur)
 
     # --- fetch (status, body) PARTAGÉ (seam `_fetch` monkeypatché par les tests) ---

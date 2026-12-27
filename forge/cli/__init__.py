@@ -51,6 +51,7 @@ from .tools import (cmd_tools_list, cmd_tools_install,  # noqa: F401
                     cmd_tools_update, cmd_tools_remove)
 from . import tools as _tools_cli
 from . import traffic as _traffic_cli
+from . import differential as _differential_cli
 from ..interrupt import parse_run_timeout as _parse_run_timeout
 
 
@@ -401,6 +402,7 @@ def build_parser():
     im.add_argument("--console-token", dest="console_token", help="token bearer console (sinon env FORGE_CONSOLE_TOKEN)")
     im.set_defaults(fn=cmd_import)
     _tools_cli.add_parser(sub)         # `forge tools list|install|update|remove` (cf. cli/tools.py)
+    _differential_cli.add_parsers(sub)  # `forge sessions` + `forge diff` (cf. cli/differential.py)
     _traffic_cli.add_parsers(sub)      # `forge traffic` + `forge preflight` (cf. cli/traffic.py)
     dm = sub.add_parser("demo"); dm.set_defaults(fn=cmd_demo)
     de = sub.add_parser("detections")
