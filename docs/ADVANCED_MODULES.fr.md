@@ -74,7 +74,7 @@ défaut, chaque flag est OFF ⇒ le comportement est byte-identique au cœur** (
 
 - **Multi-tenant / MSSP** — de nombreux engagements/clients isolés sur un seul déploiement, avec **isolation
   cryptographique par tenant** (clés et ledgers séparés par tenant).
-  - **Multi-tenance au niveau ligne** *(implémenté — `console/src/tenancy.rs`, flag-gated)* : une hiérarchie
+  - **Multi-tenance au niveau ligne** *(implémenté — `console/src/tenancy/`, flag-gated)* : une hiérarchie
     `TENANT ──< ENGAGEMENT ──< findings/runs` plus une map `tenant_grant(user_id, tenant_id, role)`. Un
     **filtre de tenant fail-closed** (deny-by-default, calqué sur le ROE) est appliqué par-dessus l'isolation
     d'engagement + RBAC existante : un utilisateur du tenant A ne peut **jamais** lister, lire, ou agir sur
@@ -83,7 +83,7 @@ défaut, chaque flag est OFF ⇒ le comportement est byte-identique au cœur** (
     `advanced.tenancy=on`). **Build par DÉFAUT : flag OFF ⇒ un unique tenant implicite #1, tous les
     utilisateurs y accèdent, comportement byte-identique** à l'avant-tenance (tous les tests existants
     verts). Le module est séparable — le cœur n'en dépend jamais.
-  - **Super-admin audité (opérateur plateforme/MSSP)** *(implémenté — `console/src/tenancy.rs`)* : une
+  - **Super-admin audité (opérateur plateforme/MSSP)** *(implémenté — `console/src/tenancy/`)* : une
     capacité **NON-DÉSACTIVABLE**, **désignée au provisioning** (env `FORGE_SUPERADMIN` et/ou la clé de
     provisioning DB `advanced.superadmin` — jamais une route UI normale) qui peut **LIRE à travers TOUS les
     tenants**. Elle est fail-closed (aucune désignation ⇒ personne n'est super-admin ; exige une session
@@ -92,16 +92,16 @@ défaut, chaque flag est OFF ⇒ le comportement est byte-identique au cœur** (
     Elle accorde le cross-tenant **EN LECTURE SEULE** — l'écriture/le run cross-tenant reste lié aux grants
     natifs (un `tenant_admin` normal ne peut jamais franchir les tenants). Reflète le super-admin audité
     non-désactivable de Plume.
-  - **CRUD tenant + gestion des grants** *(implémenté — `console/src/tenancy.rs`)* : créer / renommer /
+  - **CRUD tenant + gestion des grants** *(implémenté — `console/src/tenancy/`)* : créer / renommer /
     archiver des tenants et lister / ajouter / retirer le `tenant_grant` d'un utilisateur, gaté à un
     **platform-admin** (une session `admin` de console ou un super-admin) et ledgerisé **`console.tenant.*`**.
     Gardes fail-closed : ne jamais archiver le **dernier tenant actif**, ne jamais retirer le **dernier grant
     `tenant_admin`** d'un tenant. Dans le build par défaut, la surface est fermée (`403 advanced_disabled`).
-  - **Ledger cryptographique par tenant** *(implémenté — `console/src/tenancy.rs`)* : les ledgers
+  - **Ledger cryptographique par tenant** *(implémenté — `console/src/tenancy/`)* : les ledgers
     d'engagement de chaque tenant sont regroupés sous un sous-répertoire clé-par-tenant
     (`tenant-<tid>/engagement-<eid>.jsonl`), gardant la **signature Ed25519 par-ledger inchangée** — juste
     scopée par tenant. Le build par défaut (flag OFF) conserve le chemin plat historique (byte-identique).
-  - **UI tenant flag-gated** *(implémenté — SPA + `console/src/tenancy.rs`)* : le SPA de la console expose la
+  - **UI tenant flag-gated** *(implémenté — SPA + `console/src/tenancy/`)* : le SPA de la console expose la
     surface tenant **uniquement quand le flag est ON**. Une sonde en lecture seule `GET /api/tenancy` (servie
     par le module séparable) renvoie `{"enabled": false}` dans le build par défaut → le SPA n'affiche **aucun
     sélecteur de tenant, aucune vue admin `#tenants`, aucun lien de nav** (shell single-tenant,
@@ -117,10 +117,10 @@ défaut, chaque flag est OFF ⇒ le comportement est byte-identique au cœur** (
 clé de provisioning **`advanced.superadmin`** (logins séparés par virgule/espace — jamais une route UI
 normale). Avec le flag OFF (le **défaut**), Forge est un **unique tenant implicite #1** où tous les
 utilisateurs ont un accès complet et un comportement **byte-identique** à l'avant-tenance (tous les tests
-existants verts). La fonctionnalité entière est un **module séparable** — `console/src/tenancy.rs` (+ un
+existants verts). La fonctionnalité entière est un **module séparable** — `console/src/tenancy/` (+ un
 câblage minimal `mod tenancy;` dans `main.rs`) ; le cœur n'en dépend jamais.
 - **Identité à l'échelle** — **SSO / SCIM** (login SAML/OIDC, provisioning/déprovisioning automatisé des utilisateurs).
-  - **Login SSO OIDC** *(implémenté — `console/src/sso.rs`, flag-gated)* : un flux de login **Authorization-Code + PKCE**
+  - **Login SSO OIDC** *(implémenté — `console/src/sso/`, flag-gated)* : un flux de login **Authorization-Code + PKCE**
     contre n'importe quel provider OIDC. `GET /api/sso/login` redirige vers l'endpoint `authorize` de l'IdP
     avec un **state + nonce + challenge PKCE `S256`** côté serveur (persisté par pending-auth) ; `GET
     /api/sso/callback` valide le state, échange le code (+ `code_verifier`) contre des tokens, et **valide
@@ -138,9 +138,9 @@ câblage minimal `mod tenancy;` dans `main.rs`) ; le cœur n'en dépend jamais.
     (acteur + sujet seulement). Il n'est engagé que par **`FORGE_ADVANCED_SSO=1`** (ou la clé de config DB
     `advanced.sso=on`). **Build par DÉFAUT : flag OFF ⇒ `/api/sso/*` est désactivé (404) et les comptes
     LOCAUX se comportent de façon byte-identique** à aujourd'hui (tous les tests existants verts). Le module
-    est séparable — `console/src/sso.rs` (+ une ligne `mod sso;` et un merge de route dans `main.rs`) ; le
+    est séparable — `console/src/sso/` (+ une ligne `mod sso;` et un merge de route dans `main.rs`) ; le
     cœur n'en dépend jamais.
-  - **Provisioning SCIM 2.0** *(implémenté — `console/src/scim.rs`, flag-gated)* : provisioning +
+  - **Provisioning SCIM 2.0** *(implémenté — `console/src/scim/`, flag-gated)* : provisioning +
     déprovisioning automatisé des utilisateurs/groupes depuis un IdP (Okta / Azure AD). `GET/POST /scim/v2/Users`,
     `GET/PUT/PATCH/DELETE /scim/v2/Users/:id`, et `/scim/v2/Groups` implémentent le schéma core SCIM 2.0
     (`userName`, `active`, `emails`, `name`, `externalId`). Il est authentifié par un **bearer token SCIM**
@@ -157,7 +157,7 @@ câblage minimal `mod tenancy;` dans `main.rs`) ; le cœur n'en dépend jamais.
     login / externalId / active / booléens, **jamais le token**). Il n'est engagé que par **`FORGE_ADVANCED_SCIM=1`**
     (ou la clé de config DB `advanced.scim=on`, ou le flag SSO). **Build par DÉFAUT : flag OFF ⇒ `/scim/*` et
     `/api/scim/config` sont désactivés (404) et les comptes LOCAUX se comportent de façon byte-identique** à
-    aujourd'hui (tous les tests existants verts). Le module est séparable — `console/src/scim.rs` (+ une ligne
+    aujourd'hui (tous les tests existants verts). Le module est séparable — `console/src/scim/` (+ une ligne
     `mod scim;` et un merge de route dans `main.rs`) ; le cœur n'en dépend jamais.
   - **RBAC avancé — mapping groupe-IdP → {rôle, tenant grant}** *(implémenté — `console/src/rbac.rs`,
     flag-gated)* : un mapping CONFIGURABLE d'un nom de groupe IdP vers un résultat d'autorisation Forge —
@@ -189,7 +189,7 @@ câblage minimal `mod tenancy;` dans `main.rs`) ; le cœur n'en dépend jamais.
   `rbac.rs` ci-dessus (roadmap).
 - **Haute disponibilité & échelle** — **HA / clustering / store distribué** (Postgres au lieu de SQLite
   mono-nœud), scale-out horizontal.
-- **Conformité — legal-hold / rétention WORM** *(implémenté — `console/src/compliance.rs` +
+- **Conformité — legal-hold / rétention WORM** *(implémenté — `console/src/compliance/` +
   `forge/compliance_signer.py`, flag-gated)* : une **politique de rétention** (une durée de rétention
   configurable pour l'audit trail + findings/runs) réglable **par global / par tenant / par engagement** (le
   plus spécifique l'emporte), et un flag **legal-hold** (par global/tenant/engagement) qui **bloque toute
@@ -212,7 +212,7 @@ câblage minimal `mod tenancy;` dans `main.rs`) ; le cœur n'en dépend jamais.
   que par **`FORGE_ADVANCED_COMPLIANCE=1`** (ou la clé de config DB `advanced.compliance=on`). **Build par
   DÉFAUT : flag OFF ⇒ chaque route `/api/compliance/*` est désactivée (404), WORM/rétention/hold sont inertes,
   et le ledger + les données d'engagement sont byte-identiques** (tous les tests existants verts). Le module
-  est séparable — `console/src/compliance.rs` (+ une ligne `mod compliance;`, un merge de route, un flag SPA,
+  est séparable — `console/src/compliance/` (+ une ligne `mod compliance;`, un merge de route, un flag SPA,
   et un garde WORM de suppression/archivage flag-gated dans `main.rs`) ; le cœur n'en dépend jamais.
 - **Conformité — signeur de ledger pluggable (KMS/HSM/clé distante)** *(implémenté — `forge/signing.py`,
   flag-gated)* : la **clé privée Ed25519** du ledger d'audit **peut vivre OFF-HOST** — dans un KMS/HSM, un
@@ -232,7 +232,7 @@ câblage minimal `mod tenancy;` dans `main.rs`) ; le cœur n'en dépend jamais.
   **`LocalFileSigner`** (la clé sur disque `<ledger>.ed25519`) — **byte-identique à avant** (tous les tests de
   ledger existants verts). Séparable — le seam entier est additif dans `forge/signing.py` (`LocalFileSigner`,
   `RemoteSigner`, `make_ledger_signer`) ; le chemin par défaut du cœur est inchangé.
-- **Conformité — export d'évidence SOC 2 / ISO 27001** *(implémenté — `console/src/compliance.rs`,
+- **Conformité — export d'évidence SOC 2 / ISO 27001** *(implémenté — `console/src/compliance/`,
   flag-gated)* : un bundle d'évidence en **lecture seule** pour un **tenant / engagement / intervalle de
   temps**, assemblé à partir de l'état **existant** ledger + RBAC + backup (il **ne mute jamais** aucune
   donnée). Il contient l'**audit trail d'autorisation** (qui a autorisé quoi, quand, sur quel scope — extrait

@@ -121,7 +121,7 @@ class TestCsvFormulaNeutralization(unittest.TestCase):
     cible. Un champ commençant par `=`, `+`, `-`, `@`, TAB ou CR doit ressortir NEUTRALISÉ (préfixe `'`).
 
     Les vecteurs sont LUS dans console/testdata/csv_injection_vectors.json — le MÊME fichier que le test
-    Rust de l'autre exportateur du même livrable (console/src/reports.rs::render_csv). Le jeu de préfixes
+    Rust de l'autre exportateur du même livrable (console/src/reports/mod.rs::render_csv). Le jeu de préfixes
     n'est écrit qu'à cet endroit : une divergence entre les deux implémentations fait échouer les deux
     suites."""
 

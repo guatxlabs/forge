@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE_REFACTOR_PLAN.md) | [Français](ARCHITECTURE_REFACTOR_PLAN.fr.md)
 
-> **Status: §1 (main.rs) DONE ✅; §2 (Python boilerplate) PLAN only.** This document
+> **Status: §1 (main.rs) DONE ✅; §2 (Python boilerplate) DONE ✅.** This document
 > modifies no code. It applies the principle "incremental architecture refactors, NEVER a
 > big-bang" to the structural debt identified in the console.
 >
@@ -10,11 +10,12 @@
 > §1 is **DONE**: `main.rs` went from 6065 → **~460 lines**, with `router.rs` (build_router),
 > `boot.rs` (serve/dispatch_cli/store-gate) and the **11 `tests_*.rs` files** extracted as planned
 > (Steps 1→4 all applied). §1 below is **kept as a historical record** and marked
-> ✅ DONE. The **largest remaining architecture debt** is now on the side of the **remaining large
-> files** — `console/src/store.rs` (~2306 l), `console/src/sso.rs` (~2110 l),
-> `console/src/scim.rs` (~1995 l) — to be decomposed with the **same** PURE MOVE/EXTRACT discipline
-> when those areas are touched. §2 (`extra_args`/allowlist boilerplate in `forge/modules/*.py`)
-> remains a valid PLAN, not started.
+> ✅ DONE. `store.rs`, `sso.rs` and `scim.rs` have since become directories (`store/`, `sso/`, `scim/`);
+> their largest non-test file is ~1200 lines. `runs_proc.rs`, which had grown to 1769 lines, is back to
+> ~710: the bounded engine spawn lives in `runs_proc/engine_bound.rs`, the tests in sibling files.
+> §2 is **done** as well: `FlagAllowlistMixin` (`forge/modules/toolspec.py`) serves the six targeted
+> classes. `origin.py` and `recon_active.py` keep their own `_refuse`. No step of this plan remains
+> open; the steps below are a historical record.
 >
 > **Guiding principle (non-negotiable):** each step is a **PURE MOVE / PURE EXTRACTION**
 > with strictly preserved behaviour, self-contained (compiles + tests green on its own), and ordered from

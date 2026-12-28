@@ -312,7 +312,7 @@ def verify_entry(alg, signer, data: bytes, sig_hex: str) -> bool:
 # or unsigned entry. SECRETS: the endpoint/credential/argv are redacted — never logged/ledgered/leaked.
 # =====================================================================================================
 
-# Advanced engagement flag — MUST match console/src/compliance.rs::enabled (env source).
+# Advanced engagement flag — MUST match console/src/compliance/mod.rs::enabled (env source).
 ADVANCED_COMPLIANCE_FLAG = "FORGE_ADVANCED_COMPLIANCE"
 
 # RETIRED NAMES — the advanced-module variables were called `FORGE_ENTERPRISE_<X>` and are now
