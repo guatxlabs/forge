@@ -116,9 +116,9 @@ None of them is fixed by a simple patch.
   receives it, but each one separately: two tools fired together add up theirs. A tool with no rate
   setting escapes it, and the run names it. Conversely, control-plane traffic to the **operator's**
   services is deliberately not counted against the target's request budget.
-- **Authenticated surfaces** — reaching an application's internal pages requires carrying a
-  session through to the discovery tools. Tools that do not declare a header or
-  cookie parameter explore anonymously and therefore only see the public surface.
+- **Authenticated surfaces** — `recon.crawl` explores the site with the session, but only link by link and
+  without submitting any form. The external crawlers stay anonymous and only see the public surface. The gain
+  on the DVWA bench is not measured yet.
 - **Crawling and JavaScript rendering** — surface discovery relies on external tools whose
   capabilities vary. An application whose navigation only exists at runtime is less well
   covered than a server-side rendered application.

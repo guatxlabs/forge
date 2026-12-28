@@ -286,6 +286,10 @@ TECHNIQUES = {t.key: t for t in [
     # formulaires (DVWA piste B : 0/9 opposables quand la piste amorcée en trouve 5).
     _k("recon.forms",         "Recon", False, depends_on=("recon.httpx",), mitre="T1595",
        attck_tactic="Reconnaissance", phase="recon", capability="active"),
+    # Exploration de lien en lien depuis le moteur, session gouvernée comprise : les crawlers externes
+    # sont anonymes et ne voient que la page de connexion d'une application fermée.
+    _k("recon.crawl",         "Recon", False, depends_on=("recon.httpx",), mitre="T1594",
+       attck_tactic="Reconnaissance", phase="recon", capability="active"),
     _k("recon.secrets",       "ExposedSecrets", True, depends_on=("recon.js_endpoints",), mitre="T1552.001",
        attck_tactic="Credential Access", phase="recon", capability="passive", proof_required=True),
     _k("recon.waf",           "Recon", False, depends_on=("recon.httpx",), mitre="T1590",

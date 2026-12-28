@@ -41,6 +41,7 @@ import urllib.parse
 import urllib.request
 
 from ._scopeguard import ScopeGuardMixin, web_url_candidates
+from .oracle import _NoRedirect
 from .registry import register, Module
 from .. import blindness as _blind
 from .. import clearance as _clearance
@@ -200,11 +201,12 @@ class PassiveSurface(ScopeGuardMixin, Module):
 
     # --- HTTP partagé (seam monkeypatché par les tests — aucun réseau réel en test) ---
     @staticmethod
-    def _http_get(url, headers=None, timeout=20, maxlen=500000):
+    def _http_get(url, headers=None, timeout=20, maxlen=500000, follow=True):
         """GET urllib partagé -> (status, body, headers_dict).
         - succès       : (r.status, corps décodé tronqué, dict d'en-têtes minuscule-insensible) ;
         - HTTPError    : (code, "", en-têtes|{}) ;
         - transport KO : (None, "", {}) — réseau indisponible, on ne crashe jamais (offline-safe).
+        `follow=False` : la 3xx est rendue telle quelle, `Location` compris, et l'appelant décide du saut.
 
         SESSION GOUVERNÉE : si un `SessionStore` est lié (moteur, autour de fire()), le matériel d'auth
         SECRET applicable à `url` — et UNIQUEMENT si `url` est IN-SCOPE (scope-guard du store) — est
@@ -249,9 +251,10 @@ class PassiveSurface(ScopeGuardMixin, Module):
         # suivi — fermant le résidu de re-résolution du suivi auto d'urllib (miroir d'Oracle._http).
         # Sans pin mais AVEC des en-têtes gouvernés, le même suivi gaté s'applique : `urlopen` les
         # recopierait vers l'hôte de destination, périmètre ou pas.
-        opener = (_pin.build_pinned_opener(extra_handlers=(_PinnedFollowRedirect,))
+        redirect = _PinnedFollowRedirect if follow else _NoRedirect
+        opener = (_pin.build_pinned_opener(extra_handlers=(redirect,))
                   if _pin.ip_for(url) else
-                  PassiveSurface._session_opener() if governed or required else None)
+                  PassiveSurface._session_opener(redirect) if governed or required or not follow else None)
         # DÉBIT — cette voie NE PASSE PAS par `Oracle._http`, le chokepoint qui honore les deux étages
         # de débit : toute la recon de surface (js_endpoints, tech, urls, subdomains…) y échappait.
         # Même trou que celui mesuré dans `httpflow` (10 requêtes en 5 ms sous un plafond de 5 req/s),
@@ -289,9 +292,10 @@ class PassiveSurface(ScopeGuardMixin, Module):
             return None, "", {}
 
     @staticmethod
-    def _session_opener():
-        """Opener d'une requête NON épinglée qui porte la session (seam monkeypatché par les tests)."""
-        return urllib.request.build_opener(_PinnedFollowRedirect)
+    def _session_opener(redirect=_PinnedFollowRedirect):
+        """Opener d'une requête NON épinglée dont les redirections sont gouvernées par `redirect` (seam
+        monkeypatché par les tests)."""
+        return urllib.request.build_opener(redirect)
 
     @staticmethod
     def _url(target):

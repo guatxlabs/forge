@@ -173,6 +173,7 @@ STAGE_VERIFY = 1           # consomme la surface connue (oracles, scanners, expl
 NATIVE_SURFACE_PRODUCERS = frozenset({
     "evasion.discover",     # franchit le challenge et émet des endpoints (DISCOVERY_ENDPOINT_MARKER)
     "recon.content",        # routes ffuf in-scope -> DISCOVERY_ENDPOINT_MARKER (chaînables)
+    "recon.crawl",          # pages trouvées de lien en lien -> DISCOVERY_ENDPOINT_MARKER
     "recon.httpx",          # ports HTTP confirmés -> DISCOVERY_SERVICE_MARKER (host:port chaînable)
     "recon.js_endpoints",   # endpoints référencés dans le JS -> DISCOVERY_ENDPOINT_MARKER
     "recon.nmap",           # services -> DISCOVERY_SERVICE_MARKER

@@ -375,13 +375,26 @@ egress qu'on autorise sans le voir se reproduira à l'identique.
 
 ---
 
-## 2quinquies. Découverte AUTHENTIFIÉE — ce que forge ne fait PAS, et pourquoi
+## 2quinquies. Découverte AUTHENTIFIÉE — ce que forge fait, et ce qu'il ne fait pas
 
-**À dire d'emblée : la découverte profonde sous authentification n'est PAS automatique.** Les oracles
-natifs de forge portent la session gouvernée (`scope.session`) sur chaque requête ; les **crawlers
-externes**, non. Ils explorent donc la cible **non authentifiés**.
+**`recon.crawl` explore le site avec la session gouvernée (`scope.session`).** Il tourne dans le moteur,
+sans outil externe : la session ne passe ni par une ligne de commande ni par un conteneur. Il lit les liens
+de chaque page, reste sur l'origine de la cible et ne fait que des GET. Une campagne le lance d'office.
 
-### Le coût, mesuré
+- **Bornes** : `crawl_max_endpoints` pages (10, 25 ou 50 selon le profil de ressources), 4 niveaux de
+  liens, 300 secondes. Le constat de synthèse nomme la borne qui a coupé l'exploration.
+- **Liens non suivis** : ceux dont l'adresse ou le texte annonce un changement d'état (déconnexion,
+  suppression, réinitialisation…). Leur nombre est rapporté. Une application qui modifie son état sur un GET
+  au nom anodin échappe à ce filtre : utilisez un compte de test.
+- **Non couvert** : les formulaires (`recon.forms` les lit, sans les soumettre) et la navigation qui
+  n'existe qu'en JavaScript.
+- Si la cible sert une page de connexion malgré la session, un constat `skipped` le dit.
+
+Les **crawlers externes** (katana, feroxbuster), eux, explorent toujours la cible **non authentifiés**.
+
+### Le coût d'une exploration anonyme, mesuré
+
+Mesure antérieure à `recon.crawl`, qui n'a pas encore été rejouée avec lui.
 
 Banc du 2026-08-16, DVWA (application dont TOUT le contenu vulnérable est derrière un login) :
 
@@ -393,9 +406,9 @@ Banc du 2026-08-16, DVWA (application dont TOUT le contenu vulnérable est derri
 | … les mêmes classes, amorcées à la main avec la session | **5 / 9** |
 
 Le jugement de forge n'est pas en cause : les oracles trouvent 5 classes sur 9 dès qu'on leur donne
-les cibles. Ce qui manque est en amont — **le crawler ne voit qu'une page de login**.
+les cibles. Ce qui manquait est en amont — **le crawler externe ne voit qu'une page de login**.
 
-### Pourquoi ce n'est pas simplement « câblé »
+### Pourquoi les crawlers externes n'ont pas la session
 
 Donner la session à un outil externe suppose un canal. Il n'y en a que deux, et **aucun n'est sûr
 par la voie docker** :

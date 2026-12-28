@@ -169,12 +169,12 @@ The other files **derive** their views (the planner its `QUALIFYING` set, the br
 no more copies that could drift.
 
 Each module carries a **MITRE ATT&CK identifier** (the badge in the console and the purple
-join key). The shipped catalogue counts **89 modules** (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`) covering:
+join key). The shipped catalogue counts **90 modules** (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`) covering:
 
 - **Passive recon**: `recon.subdomains` (crt.sh), `recon.dns`, `recon.urls` (Wayback), `recon.tech`,
   `recon.waf`, `recon.js_endpoints`.
 - **Governed active recon**: `recon.httpx`, `recon.nmap`, `web.nuclei`, `recon.content` (ffuf,
-  rate-limited), `recon.secrets` (trufflehog/gitleaks), `origin.find` (origin IP behind a CDN).
+  rate-limited), `recon.crawl` (link by link, session carried), `recon.secrets` (trufflehog/gitleaks), `origin.find` (origin IP behind a CDN).
 - **Evidence-backed oracles**: `access_control.idor`, `ssrf.callback`, `auth.takeover`, `cors.credentials`,
   `ssti.eval`, `path.traversal`, `sqli.probe`, `xss.reflected`, `redirect.open`, `csrf.state_change`,
   `jwt.weakness`, `graphql.access`.

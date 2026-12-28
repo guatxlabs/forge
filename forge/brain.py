@@ -310,6 +310,8 @@ class HeuristicBrain(Brain):
                             desc="énumération passive de sous-domaines (amorce la chaîne)"),
                     _action("recon.js_endpoints", host, value=0.3, confidence=0.5, cost=1,
                             desc="endpoints référencés dans le JS (cartographie -> oracles)"),
+                    _action("recon.crawl", host, value=0.3, confidence=0.5, cost=1,
+                            desc="exploration du site avec la session gouvernée (cartographie -> oracles)"),
                     _action("recon.urls", host, value=0.3, confidence=0.5, cost=1,
                             desc="URLs historiques passives (cartographie -> oracles)"),
                 ]

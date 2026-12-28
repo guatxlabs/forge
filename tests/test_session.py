@@ -60,7 +60,7 @@ class _Capture:
         ctx = contextlib.ExitStack()
         ctx.enter_context(patch("urllib.request.urlopen", self))
         ctx.enter_context(patch.object(PassiveSurface, "_session_opener",
-                                       staticmethod(lambda: SimpleNamespace(open=self))))
+                                       staticmethod(lambda *_a: SimpleNamespace(open=self))))
         return ctx
 
     def values_for(self, url):

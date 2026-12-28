@@ -15,7 +15,7 @@
 
 <img src="docs/media/console-demo.gif" alt="Console Forge — vue d'ensemble, catalogue de modules, findings mappés ATT&CK, lancement de campagne gouverné" width="860">
 
-<sub>Console Forge — dashboard · catalogue de modules (les **exploit/destructif** sont gatés par les ROE) · findings mappés **ATT&CK** · **lancement gouverné** (hors-scope = VETO dur, chaque tir au **ledger**). Le registre compte **89 modules** — compte MESURÉ par `python3 -m forge.cli modules --json`, pas lu sur cette capture.</sub>
+<sub>Console Forge — dashboard · catalogue de modules (les **exploit/destructif** sont gatés par les ROE) · findings mappés **ATT&CK** · **lancement gouverné** (hors-scope = VETO dur, chaque tir au **ledger**). Le registre compte **90 modules** — compte MESURÉ par `python3 -m forge.cli modules --json`, pas lu sur cette capture.</sub>
 
 </div>
 
@@ -211,8 +211,8 @@ pas de sur-classement sans preuve d'exploitabilité). `forge doctor` indique les
 
 ## État
 
-Pré-1.0, **[AGPL-3.0-or-later](LICENSE)**, 100 % open source. **89 modules** (compte MESURÉ :
-`python3 -m forge.cli modules --json` → 89 entrées, 14 `exploit`, 43 `bug_bounty_eligible`) ; suites
+Pré-1.0, **[AGPL-3.0-or-later](LICENSE)**, 100 % open source. **90 modules** (compte MESURÉ :
+`python3 -m forge.cli modules --json` → 90 entrées, 14 `exploit`, 43 `bug_bounty_eligible`) ; suites
 vertes **hors réseau** — **2949** tests Python (`Ran 2949 tests` / `OK (skipped=5)`, chaque saut nommant l'outil ou le corpus
 optionnel qui manque) et **571** tests
 Rust console (`cargo test`, features par défaut), MESURÉ le 2026-11-24.

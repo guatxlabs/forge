@@ -15,7 +15,7 @@ gouvernance sont décrits dans [Architecture §2.3](ARCHITECTURE.fr.md#23-le-reg
 >
 > ⚠️ **Cette table est un EXTRAIT, pas le catalogue complet.** Mesuré sur cet arbre
 > (`python3 -m forge.cli modules --json | python3 -c "import json,sys;print(len(json.load(sys.stdin)))"`) :
-> le registre compte **89 modules**, dont **44 sont décrits ci-dessous** — les 45 autres existent et sont
+> le registre compte **90 modules**, dont **45 sont décrits ci-dessous** — les 45 autres existent et sont
 > tirables, mais n'ont pas encore leur ligne ici. Aucun module listé ci-dessous n'est absent du registre
 > (vérifié : 0 entrée fantôme). En cas de doute, croyez la commande, pas la page.
 
@@ -38,7 +38,7 @@ gouvernance sont décrits dans [Architecture §2.3](ARCHITECTURE.fr.md#23-le-reg
 - **dépendance** — outil/service attendu (`stdlib` = toujours disponible, pur Python ; sinon
   auto-neutralisé si absent).
 
-## 44 des 89 modules du registre
+## 44 des 90 modules du registre
 
 | kind | exploit | destructif | ATT&CK | dépendance | description |
 |---|:---:|:---:|---|---|---|
@@ -69,6 +69,7 @@ gouvernance sont décrits dans [Architecture §2.3](ARCHITECTURE.fr.md#23-le-reg
 | `recon.dns` | — | — | T1590.002 | stdlib socket (dnspython/dig opt.) | Résolution DNS (A/AAAA/CNAME/MX/TXT/NS) des hôtes in-scope. Backend dnspython > dig > socket ; impossible → skipped. |
 | `recon.httpx` | — | — | T1595 | httpx (bin/docker) | Fingerprint HTTP (httpx) : status, titre, techno détectées. |
 | `recon.js_endpoints` | — | — | T1594 | stdlib | Récupère les pages in-scope et extrait routes/URLs d'API référencées dans leur JavaScript. Endpoints jamais appelés. |
+| `recon.crawl` | — | — | T1594 | stdlib | Explore le site de lien en lien **avec la session gouvernée** et émet les pages trouvées. GET seulement, sur l'origine de la cible ; aucun formulaire soumis, aucun lien de déconnexion ou de suppression suivi. |
 | `recon.nmap` | — | — | T1046 | nmap (bin/docker) | Découverte des services exposés (`nmap -sV`) sur le top 1000 ports par défaut. Param opt-in `full_ports` → `-p-` (scan complet 1-65535, prime sur `ports`/`top_ports`). |
 | `recon.secrets` | — | — | T1552.001 | trufflehog/gitleaks | Détecte les SECRETS EXPOSÉS dans les assets in-scope joignables (bundles JS, config) via trufflehog OU gitleaks. Secret redacté. Absent/KO → skipped. |
 | `recon.subdomains` | — | — | T1590 | stdlib (crt.sh) | Énumération PASSIVE de sous-domaines (crt.sh CT + passive DNS optionnel), verrouillée aux racines in-scope. |

@@ -162,7 +162,7 @@ class TestVerdictWasAnOversight(unittest.TestCase):
 
 # ---------------------------------------------------------------------------------------------
 class TestChainedSurface(unittest.TestCase):
-    """LE CHIFFRE : 0 -> 12 routes chaînées, 11 -> 47 actions. Avec sa mutation."""
+    """LE CHIFFRE : 0 -> 12 routes chaînées, 12 -> 60 actions. Avec sa mutation."""
 
     def test_les_routes_portent_le_marqueur_partage(self):
         findings = _fire()
@@ -181,8 +181,8 @@ class TestChainedSurface(unittest.TestCase):
             self.assertEqual(len(covered), len(ROUTES),
                              f"routes chaînées : {len(covered)}/{len(ROUTES)} (0 = culs-de-sac)")
             # RUPTURE NOMMÉE : 3 oracles par route -> 4 (`recon.forms` va chercher les paramètres
-            # que le crawler n'a pas vus). 11 + 12x4 = 59.
-            self.assertEqual(len(actions), 59, "11 actions d'hôte + 12 routes x 4 oracles")
+            # que le crawler n'a pas vus). 12 + 12x4 = 60.
+            self.assertEqual(len(actions), 60, "12 actions d'hôte + 12 routes x 4 oracles")
             self.assertEqual(sorted(set(by_target[covered[0]])),
                              ["access_control.idor", "recon.forms", "sqli.probe", "xss.reflected"])
 
@@ -199,7 +199,7 @@ class TestChainedSurface(unittest.TestCase):
         self.assertTrue(all(f.title.startswith("Route in-scope : ")
                             for f in findings if f.target != HOST), "titre historique restauré")
         self.assertEqual([r["url"] for r in ROUTES if by_target.get(r["url"])], [])
-        self.assertEqual(len(actions), 11, "aucune action dérivée : 11 actions d'hôte, et c'est tout")
+        self.assertEqual(len(actions), 12, "aucune action dérivée : 12 actions d'hôte, et c'est tout")
 
     def test_le_resume_annonce_combien_de_routes_sont_chainees(self):
         summary = next(f for f in _fire() if f.title.startswith("Routes découvertes"))

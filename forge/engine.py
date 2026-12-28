@@ -48,6 +48,8 @@ _SCOPE_INJECT_KINDS = frozenset({
     # modules ACTIFS de reachability/discovery (recon_active.py) : ils requêtent/dérivent des assets
     # à runtime -> re-validation fail-closed contre le périmètre injecté (cf. recon_active).
     "recon.content", "recon.secrets", "recon.waf",
+    # exploration de lien en lien : chaque lien est re-validé avant d'être visité ou émis.
+    "recon.crawl",
     # DÉCOUVERTE backed-browser (evasion.discover) : navigue derrière le WAF et EXTRAIT des endpoints
     # à runtime -> mêmes garanties que recon.js_endpoints : le périmètre injecté sert à RE-VALIDER
     # fail-closed chaque endpoint découvert avant émission (le scope-guard du module en dépend).

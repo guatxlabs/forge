@@ -169,12 +169,12 @@ Les autres fichiers **dérivent** leurs vues (le planner son ensemble `QUALIFYIN
 plus aucune recopie qui dériverait.
 
 Chaque module porte un **identifiant MITRE ATT&CK** (le badge dans la console et la clé de jointure
-purple). Le catalogue livré compte **89 modules** (MESURÉ le 2026-12-28 : `python3 -m forge.cli modules --json`) couvrant :
+purple). Le catalogue livré compte **90 modules** (MESURÉ le 2026-12-28 : `python3 -m forge.cli modules --json`) couvrant :
 
 - **Recon passif** : `recon.subdomains` (crt.sh), `recon.dns`, `recon.urls` (Wayback), `recon.tech`,
   `recon.waf`, `recon.js_endpoints`.
 - **Recon actif gouverné** : `recon.httpx`, `recon.nmap`, `web.nuclei`, `recon.content` (ffuf,
-  rate-limité), `recon.secrets` (trufflehog/gitleaks), `origin.find` (IP d'origine derrière CDN).
+  rate-limité), `recon.crawl` (de lien en lien, session portée), `recon.secrets` (trufflehog/gitleaks), `origin.find` (IP d'origine derrière CDN).
 - **Oracles à preuve** : `access_control.idor`, `ssrf.callback`, `auth.takeover`, `cors.credentials`,
   `ssti.eval`, `path.traversal`, `sqli.probe`, `xss.reflected`, `redirect.open`, `csrf.state_change`,
   `jwt.weakness`, `graphql.access`.

@@ -41,7 +41,7 @@ Documented version: **0.0.1**. This page is the table of contents. Each link poi
 - **[Concepts](CONCEPTS.md)** — ROE/scope-guard, tamper-evident ledger, evidence oracles
   (*tested-unless-proven*), module + technique catalog (ATT&CK mapping), purple loop,
   chaining, evasion-backed discovery.
-- **[Module catalog](MODULES.md)** — 44 of the 89 modules of the registry are described there (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`): `kind`, capability (exploit/destructive),
+- **[Module catalog](MODULES.md)** — 44 of the 90 modules of the registry are described there (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`): `kind`, capability (exploit/destructive),
   ATT&CK technique, description, dependency.
 - **[Adding your own tool (from the UI)](TOOLS.md)** — declare a governed CLI tool (declarative
   ToolSpec: binary + no-shell argv + allowlist + params) without editing a file or recompiling.

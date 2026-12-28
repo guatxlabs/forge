@@ -116,9 +116,9 @@ Aucun ne se corrige par un simple correctif.
   débit le reçoit, mais chacun séparément : deux outils tirés ensemble additionnent les leurs. Un outil
   sans réglage de débit y échappe, et le run le nomme. À l'inverse, le trafic de plan de contrôle vers
   les services **de l'opérateur** n'est délibérément pas compté contre le budget de requêtes de la cible.
-- **Surfaces authentifiées** — atteindre les pages internes d'une application suppose de porter une
-  session jusqu'aux outils de découverte. Les outils qui ne déclarent pas de paramètre d'en-tête ou
-  de cookie explorent en anonyme et ne voient donc que la surface publique.
+- **Surfaces authentifiées** — `recon.crawl` explore le site avec la session, mais seulement de lien en
+  lien et sans soumettre de formulaire. Les crawlers externes restent anonymes et ne voient que la surface
+  publique. Le gain sur le banc DVWA n'est pas encore mesuré.
 - **Crawl et rendu JavaScript** — la découverte de surface repose sur des outils externes dont les
   capacités varient. Une application dont la navigation n'existe qu'à l'exécution est moins bien
   couverte qu'une application servie côté serveur.

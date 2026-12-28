@@ -98,7 +98,7 @@ class TestReconReachesThroughClearance(unittest.TestCase):
         self.store = _cleared_store()
         for p in (patch.object(urllib.request, "urlopen", self.edge),
                   patch.object(PassiveSurface, "_session_opener",
-                               staticmethod(lambda: SimpleNamespace(open=self.edge)))):
+                               staticmethod(lambda *_a: SimpleNamespace(open=self.edge)))):
             p.start()
             self.addCleanup(p.stop)
 

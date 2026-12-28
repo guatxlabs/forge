@@ -144,6 +144,9 @@ EXPECTED_KINDS = {
     # Un crawler découvre des chemins, pas des paramètres : sans lui, les oracles à injection
     # restent sans cible sur toute application à formulaires.
     "recon.forms",
+    # AJOUT NOMMÉ — exploration de lien en lien avec la session gouvernée : les crawlers externes sont
+    # anonymes et ne voient que la page de connexion d'une application fermée.
+    "recon.crawl",
     # oracles d'injection server-side à preuve bénigne (injection.py)
     "ssti.eval", "path.traversal", "sqli.probe",
     # 2026-09-23 : CANAL AUXILIAIRE par forme de reponse (famille XS-Leak / length-leak du Top 10 web

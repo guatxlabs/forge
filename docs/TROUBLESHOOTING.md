@@ -176,8 +176,8 @@ Not yet: **stateful single-replica** (SQLite + ledger on an RWO PVC). Ideal prof
 single operator / small MSSP. See [`DEPLOYMENT.md`](DEPLOYMENT.md) § Architecture constraint.
 
 **How many modules and which techniques?**
-89 modules in the registry (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`) (recon, proof oracles, evasion, connectors), each tagged with MITRE ATT&CK.
-Partial table: [MODULES.md](MODULES.md) (an EXTRACT written by hand: 44 of the 89; the complete list is the output of `python3 -m forge.cli modules --json`).
+90 modules in the registry (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`) (recon, proof oracles, evasion, connectors), each tagged with MITRE ATT&CK.
+Partial table: [MODULES.md](MODULES.md) (an EXTRACT written by hand: 45 of the 90; the complete list is the output of `python3 -m forge.cli modules --json`).
 
 **How do I back up / migrate without losing the audit?**
 The three coupled artefacts (DB + ledger + `.ed25519` key) travel together. Backup always

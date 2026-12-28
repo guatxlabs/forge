@@ -11,6 +11,12 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added — exploring a site with the session
+
+The `recon.crawl` module explores the site link by link while carrying the scope's session, and a campaign
+runs it by default. It only sends GETs, stays on the target's origin, submits no form and does not follow
+logout or deletion links. Details: [CONFIGURATION §2quinquies](docs/CONFIGURATION.md).
+
 ### Fixed — `forge run --actions` puts the scope into the actions
 
 Only a campaign handed the scope to the modules that derive hosts or URLs. Fired from a file, a discovery

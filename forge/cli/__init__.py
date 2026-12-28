@@ -160,6 +160,8 @@ _DOCTOR_HINTS = {
                       "pip install dnspython OU apt install dnsutils pour CNAME/MX/TXT/NS (sinon A/AAAA seul)"),
     "recon.js_endpoints": ("aucune — urllib stdlib (fetch page + JS in-scope, extraction regex)",
                       "rien à installer ; page injoignable -> finding status=skipped (offline-safe)"),
+    "recon.crawl": ("aucune — urllib stdlib (exploration GET, session gouvernée portée)",
+                      "rien à installer ; page injoignable -> finding status=skipped (offline-safe)"),
     "recon.urls":    ("aucune — urllib stdlib (Wayback CDX) ; CommonCrawl optionnel via params",
                       "rien à installer ; archive injoignable -> finding status=skipped (offline-safe)"),
     "recon.tech":    ("aucune requise — urllib stdlib (headers/cookies/meta) ; httpx optionnel (tech-detect)",

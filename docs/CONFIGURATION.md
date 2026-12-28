@@ -375,13 +375,26 @@ egress allowed without being seen will happen again identically.
 
 ---
 
-## 2quinquies. AUTHENTICATED discovery — what forge does NOT do, and why
+## 2quinquies. AUTHENTICATED discovery — what forge does, and what it does not
 
-**To say right away: deep discovery under authentication is NOT automatic.** Forge's native
-oracles carry the governed session (`scope.session`) on every request; the **external
-crawlers** do not. They therefore explore the target **unauthenticated**.
+**`recon.crawl` explores the site with the governed session (`scope.session`).** It runs inside the engine,
+with no external tool: the session goes through neither a command line nor a container. It reads the links of
+each page, stays on the target's origin and only sends GETs. A campaign runs it by default.
 
-### The cost, measured
+- **Bounds**: `crawl_max_endpoints` pages (10, 25 or 50 depending on the resource profile), 4 levels of
+  links, 300 seconds. The summary finding names the bound that cut the exploration.
+- **Links not followed**: those whose address or text announces a state change (logout, deletion,
+  reset…). Their number is reported. An application that changes its state on a harmless-looking GET escapes
+  this filter: use a test account.
+- **Not covered**: forms (`recon.forms` reads them, without submitting them) and navigation that only
+  exists in JavaScript.
+- If the target serves a login page despite the session, a `skipped` finding says so.
+
+The **external crawlers** (katana, feroxbuster) still explore the target **unauthenticated**.
+
+### The cost of an anonymous exploration, measured
+
+Measured before `recon.crawl`, and not replayed with it yet.
 
 Bench of 2026-08-16, DVWA (an application whose ENTIRE vulnerable content is behind a login):
 
@@ -393,9 +406,9 @@ Bench of 2026-08-16, DVWA (an application whose ENTIRE vulnerable content is beh
 | … the same classes, seeded by hand with the session | **5 / 9** |
 
 Forge's judgement is not at fault: the oracles find 5 classes out of 9 as soon as they are given
-the targets. What is missing is upstream — **the crawler only sees a login page**.
+the targets. What was missing is upstream — **the external crawler only sees a login page**.
 
-### Why it is not simply "wired"
+### Why the external crawlers do not get the session
 
 Giving the session to an external tool requires a channel. There are only two, and **neither is safe
 via docker**:

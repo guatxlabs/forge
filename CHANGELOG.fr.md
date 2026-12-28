@@ -11,6 +11,13 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Ajouté — exploration d'un site avec la session
+
+Le module `recon.crawl` explore le site de lien en lien en portant la session du scope, et une campagne le
+lance d'office. Il ne fait que des GET, reste sur l'origine de la cible, ne soumet aucun formulaire et ne
+suit pas les liens de déconnexion ou de suppression. Détail :
+[CONFIGURATION §2quinquies](docs/CONFIGURATION.fr.md).
+
 ### Corrigé — `forge run --actions` pose le périmètre dans les actions
 
 Seule la campagne transmettait le périmètre aux modules qui dérivent des hôtes ou des URLs. Tirée depuis un

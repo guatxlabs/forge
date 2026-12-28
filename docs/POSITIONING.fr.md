@@ -100,7 +100,7 @@ Où Forge **GAGNE** et où il **PERD**. Vendre la vérité construit la confianc
 | | | | | | |
 | **Capacité offensive brute** | 🔴 **faible — pilote, ne fournit pas** | 🟢 énorme | 🟢 élite (C2/post-ex) | 🟡 OSINT | ⚪ |
 | **Maturité / track record** | 🔴 **v0.0.1** | 🟢 20+ ans | 🟢 standard red-team | 🟢 | 🟢 |
-| **Écosystème / modules / communauté** | 🟡 **89 modules** (2026-12-28) | 🟢 2000+ | 🟢 | 🟢 | 🟢 |
+| **Écosystème / modules / communauté** | 🟡 **90 modules** (2026-12-28) | 🟢 2000+ | 🟢 | 🟢 | 🟢 |
 | **Post-exploitation / C2 / pivot** | 🔴 **aucun (hors-charte)** | 🟢 | 🟢 | ⚪ | ⚪ |
 
 **Lecture** : Forge est **complémentaire**, pas substituable. Il ne cherche PAS à battre MSF sur la
