@@ -11,6 +11,13 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added — the routes of a single-page application
+
+`recon.js_endpoints` follows the chunks that Vite and webpack load on demand, and reads paths with a variable
+part (`/api/users/${id}`, `/search?q=`), rendered with the value `1`. Routes that carry a value come first,
+and a `.js` file is no longer emitted as an endpoint. When the entry page contains no link, the governed
+browser is proposed if available, without any attempt to pass a challenge.
+
 ### Added — GraphQL: input objects, and discovery by default in a campaign
 
 `recon.graphql` reaches the fields of input objects (`createUser(input: {email})`), completes a call with the

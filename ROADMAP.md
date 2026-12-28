@@ -120,9 +120,9 @@ None of them is fixed by a simple patch.
 - **Authenticated surfaces** — `recon.crawl` explores the site with the session, but only link by link and
   without submitting any form. The external crawlers stay anonymous and only see the public surface. The gain
   on the DVWA bench is not measured yet.
-- **Crawling and JavaScript rendering** — surface discovery relies on external tools whose
-  capabilities vary. An application whose navigation only exists at runtime is less well
-  covered than a server-side rendered application.
+- **Crawling and JavaScript rendering** — `recon.js_endpoints` reads the routes of a single-page application
+  in its scripts, lazily loaded chunks included. It is a pattern reading: a route assembled from several
+  variables escapes, unless the optional browser service is there to observe it.
 
 ## Accepted and documented limits
 

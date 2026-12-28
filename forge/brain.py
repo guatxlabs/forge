@@ -479,6 +479,13 @@ class HeuristicBrain(Brain):
         if not self._is_endpoint(host) and any(
                 techniques.DISCOVERY_CHALLENGE_MARKER in str(f.get("title", "")) for f in findings):
             out.append(self._evasion_discover_action(host, chained_from="recon.challenge"))
+        # Même proposition quand la navigation n'existe qu'en JavaScript : il n'y a pas de défi à franchir,
+        # seulement un rendu à observer. Sans service browser, l'engine écarte l'action (`available`).
+        elif not self._is_endpoint(host) and any(
+                techniques.DISCOVERY_SPA_MARKER in str(f.get("title", "")) for f in findings):
+            out.append(_action("evasion.discover", host, value=0.5, confidence=0.4, cost=1,
+                               params={"render_only": True},
+                               desc="routes observées dans le navigateur (chaîné, application monopage)"))
 
         # (d) SOUS-DOMAINE découvert (recon.subdomains) -> fingerprint techno/WAF sur le NOUVEL hôte
         # in-scope. Les oracles web sont déjà semés par les actions de base (l'hôte est un nœud du

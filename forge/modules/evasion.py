@@ -36,6 +36,7 @@ import urllib.parse
 
 from .oracle import Oracle
 from .registry import register, Module
+from . import js_routes
 from .recon_surface import PassiveSurface, JsEndpoints, _host_only
 from .. import browser_client as bc
 from .. import blindness as _blind
@@ -393,7 +394,9 @@ class EvasionDiscover(_EvasionBase, PassiveSurface):
         # navigation : la découverte a toujours besoin du rendu. Mesuré : `evasion.discover` a
         # dépensé 52 franchissements de plus que `evasion.turnstile` sur les MÊMES 9 hôtes, en
         # doublon pur (103 défis au total). Quand la clearance tient, on ne re-clique pas.
-        crossing_attempt, crossing_why = self._crossing_gate(url)
+        # `render_only` : page à exécuter, pas de défi à franchir (application monopage) -> aucun clic.
+        crossing_attempt, crossing_why = ((False, "rendu seul, aucun défi observé")
+                                          if action.params.get("render_only") else self._crossing_gate(url))
         if crossing_attempt:
             self._note_attempt(url)
             try:                                 # franchir le Turnstile interactif — best-effort, jamais fatal
@@ -451,7 +454,8 @@ class EvasionDiscover(_EvasionBase, PassiveSurface):
 
         # ÉVIDENCE : UNIQUEMENT des URLs d'endpoints in-scope + des NOMS de cookies (jamais le matériel
         # de session lui-même, jamais le dump réseau brut).
-        evidence = (f"{len(endpoints)} endpoint(s) in-scope découvert(s) via browser (challenge franchi) ; "
+        evidence = (f"{len(endpoints)} endpoint(s) in-scope découvert(s) via browser "
+                    f"({'rendu seul' if action.params.get('render_only') else 'challenge franchi'}) ; "
                     f"{harvest_ev} : " + ", ".join(endpoints[:20]))
         summary = self._finding(
             page, f"evasion.discover — {len(endpoints)} endpoint(s) in-scope via browser", evidence,
@@ -470,9 +474,8 @@ class EvasionDiscover(_EvasionBase, PassiveSurface):
         # DOM : liens <a href> + actions de formulaire <form action>
         for rx in (self._A_HREF, self._FORM_ACTION):
             raw += rx.findall(html)
-        # routes/URLs JS — MÊMES regex que recon.js_endpoints (anti-drift de la surface découverte)
-        for rx in (JsEndpoints._PATH_API, JsEndpoints._PATH_ANY):
-            raw += rx.findall(html)
+        # routes/URLs JS — MÊME lecture que recon.js_endpoints (anti-drift de la surface découverte)
+        raw += js_routes.routes(html)
         for u in JsEndpoints._URL.findall(html):
             raw.append(u.rstrip('\\",\')'))
         # URLs XHR/fetch capturées — URL SEULE (jamais les en-têtes/cookies de la requête)

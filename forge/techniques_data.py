@@ -783,6 +783,9 @@ DISCOVERY_SERVICE_MARKER = "Service web in-scope"
 # dérive), distincte des DISCOVERY_*_MARKER par-hôte/endpoint (elle marque un host CHALLENGE-GATÉ, pas
 # une cible DÉCOUVERTE) — donc ignorée par le fan-out bound `_discovery_marker`.
 DISCOVERY_CHALLENGE_MARKER = "découverte HTTP challengée (WAF/challenge managé)"
+# Marqueur de titre : la page d'entrée ne contient aucun lien et charge un script (application monopage).
+# Émis par recon.js_endpoints ; le cerveau propose alors le navigateur gouverné, sans franchissement.
+DISCOVERY_SPA_MARKER = "navigation construite en JavaScript"
 
 
 # --- Constantes de PROFIL (consommées par les vues dérivées et l'API techniques) -----------------

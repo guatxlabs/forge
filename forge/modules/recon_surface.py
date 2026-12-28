@@ -42,6 +42,7 @@ import urllib.request
 
 from ._scopeguard import ScopeGuardMixin, web_url_candidates
 from .oracle import _NoRedirect
+from . import js_routes
 from .registry import register, Module
 from .. import blindness as _blind
 from .. import clearance as _clearance
@@ -663,12 +664,13 @@ class JsEndpoints(PassiveSurface):
     tool = "forge/modules/recon_surface.py:recon.js_endpoints"
     description = ("Récupère les pages in-scope et extrait routes/URLs d'API référencées dans leur "
                    "JavaScript (cartographie de surface). Endpoints jamais appelés (T1594).")
-    MAX_JS = 12
-    _SCRIPT_SRC = re.compile(r'<script[^>]+src=["\']([^"\']+)["\']', re.I)
+    MAX_JS = 12              # scripts cités par la page
+    MAX_CHUNKS = 20          # morceaux chargés à la demande, trouvés dans ces scripts
+    JS_MAXLEN = 4_000_000    # un script applicatif dépasse souvent la borne commune de 500 000 octets
+    _SCRIPT_SRC = re.compile(r'<(?:script|link)\b[^>]+(?:src|href)=["\']([^"\']+\.m?js(?:\?[^"\']*)?)["\']'
+                             r'|<script[^>]+src=["\']([^"\']+)["\']', re.I)
+    _LINK = re.compile(r'<a\b[^>]+href=["\'](?!#|javascript:)', re.I)
     _URL = re.compile(r'https?://[^\s"\'`<>()\\]{4,}')
-    _PATH_API = re.compile(r'''["'`](/(?:api|v\d+|graphql|gql|rest|internal|admin|auth|oauth|'''
-                           r'''user|users|account|accounts|session)[a-zA-Z0-9_\-./]*)["'`]''')
-    _PATH_ANY = re.compile(r'["\'`](/[a-zA-Z0-9_\-./]{2,})["\'`]')
 
     def dry(self, action):
         return (f"# GET {action.target} + fichiers JS in-scope ; extraire routes/URLs d'API par regex "
@@ -687,7 +689,7 @@ class JsEndpoints(PassiveSurface):
         # fichiers JS référencés (<script src>) — UNIQUEMENT même périmètre in-scope (verrou STRICT
         # fail-closed sur l'hôte : jamais récupérer un JS hors des racines déclarées), bornés.
         js_urls = []
-        for src in self._SCRIPT_SRC.findall(html or ""):
+        for src in (a or b for a, b in self._SCRIPT_SRC.findall(html or "")):
             absu = urllib.parse.urljoin(self._url(page), src)
             if absu.startswith("http") and self._host_in_scope(action, _host_only(absu)):
                 js_urls.append(absu)
@@ -697,20 +699,34 @@ class JsEndpoints(PassiveSurface):
         # seraient récupérés : effort perdu et requêtes de plus vers le CDN (le « hammering » qui se
         # remarque sur un vrai programme). On ne les récupère PAS ; ils rejoignent le MÊME constat unique.
         js_urls, dropped_js = self._partition_infra(action, js_urls)
-        for ju in js_urls[:self.MAX_JS]:
-            jst, jbody, _ = self._http_get(ju, timeout=action.params.get("timeout", 20))
-            if jst is not None and jbody:
-                texts.append(jbody)
+        # MORCEAUX CHARGÉS À LA DEMANDE : une application monopage range l'essentiel de ses routes dans des
+        # scripts que le HTML ne cite pas. Mêmes gardes que les scripts de la page, budget à part.
+        queue = list(dict.fromkeys(js_urls))[:self.MAX_JS]
+        seen, budget, left = set(queue), len(queue) + self.MAX_CHUNKS, 0
+        while queue:
+            ju = queue.pop(0)
+            jst, jbody, _ = self._http_get(ju, timeout=action.params.get("timeout", 20), maxlen=self.JS_MAXLEN)
+            if jst is None or not jbody:
+                continue
+            texts.append(jbody)
+            chunks, dropped = self._partition_infra(action, [
+                u for u in js_routes.scripts(jbody, ju, self._url(page))
+                if u not in seen and u.startswith("http") and self._host_in_scope(action, _host_only(u))])
+            dropped_js += dropped
+            for u in chunks:
+                if len(seen) < budget:
+                    seen.add(u)
+                    queue.append(u)
+                else:
+                    left += 1
         # extraction : routes/paths + URLs absolues (classées in-scope vs externes, jamais appelées).
         paths, ext_urls, inscope_urls = set(), set(), set()
         for t in texts:
-            for rx in (self._PATH_API, self._PATH_ANY):
-                for p in rx.findall(t):
-                    paths.add(p)
+            paths.update(js_routes.routes(t))
             for u in self._URL.findall(t):
                 u = u.rstrip('\\",\')')
                 (inscope_urls if self._host_in_scope(action, _host_only(u)) else ext_urls).add(u)
-        sorted_paths = sorted(paths)
+        sorted_paths = js_routes.ranked(paths)
         if not (sorted_paths or inscope_urls or ext_urls):
             # AUCUN endpoint extrait : soit page « nue » (rien à découvrir), soit recon CHALLENGÉE par un
             # WAF/challenge managé (403 / interstitiel Cloudflare « Just a moment »…). Dans le 2e cas on
@@ -741,7 +757,9 @@ class JsEndpoints(PassiveSurface):
                                         "Aucune route/URL d'API détectée dans le JS de la page.",
                                         self.dry(action))]
             return _blind.downgrade(_blind.tool_witness(page), none_found)
-        evidence = (f"routes/paths ({len(paths)}) : {', '.join(sorted_paths[:60]) or '—'} || "
+        cut = f" ; {left} morceau(x) non lu(s), borne de {self.MAX_CHUNKS} atteinte" if left else ""
+        evidence = (f"scripts lus : {len(texts) - 1}{cut} || "
+                    f"routes/paths ({len(paths)}) : {', '.join(sorted_paths[:60]) or '—'} || "
                     f"URLs in-scope ({len(inscope_urls)}) : {', '.join(sorted(inscope_urls)[:20]) or '—'} || "
                     f"URLs externes non appelées ({len(ext_urls)}) : {', '.join(sorted(ext_urls)[:10]) or '—'}")
         summary = self._finding(
@@ -749,9 +767,17 @@ class JsEndpoints(PassiveSurface):
             evidence, self.dry(action))
         # cibles CHAÎNABLES (edge C) : URLs absolues in-scope + chemins relatifs rattachés à la racine de
         # la page. Émises comme findings par-endpoint que le cerveau vérifie via les oracles.
-        base = self._url(page).rstrip("/")
-        endpoints = sorted(inscope_urls) + [base + p for p in sorted_paths]
-        return [summary] + self._endpoint_findings(action, endpoints,
+        endpoints = sorted(inscope_urls) + [urllib.parse.urljoin(self._url(page), p) for p in sorted_paths]
+        out = [summary]
+        if len(texts) > 1 and not self._LINK.search(html or ""):
+            # Page livrée sans un seul lien : la navigation est construite par le script.
+            out.append(self._finding(
+                page, f"recon.js_endpoints — {techniques.DISCOVERY_SPA_MARKER}",
+                "La page ne contient aucun lien et charge un script : sa navigation n'existe qu'à "
+                "l'exécution. Les routes ci-dessus sont LUES dans le script. Le navigateur gouverné "
+                "(evasion.discover), s'il est disponible, peut observer celles qu'il assemble.",
+                self.dry(action)))
+        return out + self._endpoint_findings(action, endpoints,
                                                    techniques.DISCOVERY_ENDPOINT_MARKER,
                                                    extra_dropped=dropped_js)
 

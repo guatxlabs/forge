@@ -11,6 +11,13 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Ajouté — les routes d'une application monopage
+
+`recon.js_endpoints` suit les morceaux que Vite et webpack chargent à la demande, et lit les chemins à partie
+variable (`/api/users/${id}`, `/search?q=`), rendus avec la valeur `1`. Les routes qui portent une valeur
+passent en premier, et un fichier `.js` n'est plus émis comme endpoint. Quand la page d'entrée ne contient
+aucun lien, le navigateur gouverné est proposé s'il est disponible, sans tentative de franchissement.
+
 ### Ajouté — GraphQL : objets d'entrée, et découverte d'office en campagne
 
 `recon.graphql` atteint les champs des objets d'entrée (`createUser(input: {email})`), complète un appel

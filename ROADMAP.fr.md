@@ -120,9 +120,9 @@ Aucun ne se corrige par un simple correctif.
 - **Surfaces authentifiées** — `recon.crawl` explore le site avec la session, mais seulement de lien en
   lien et sans soumettre de formulaire. Les crawlers externes restent anonymes et ne voient que la surface
   publique. Le gain sur le banc DVWA n'est pas encore mesuré.
-- **Crawl et rendu JavaScript** — la découverte de surface repose sur des outils externes dont les
-  capacités varient. Une application dont la navigation n'existe qu'à l'exécution est moins bien
-  couverte qu'une application servie côté serveur.
+- **Crawl et rendu JavaScript** — `recon.js_endpoints` lit les routes d'une application monopage dans ses
+  scripts, morceaux chargés à la demande compris. C'est une lecture par motifs : une route assemblée depuis
+  plusieurs variables échappe, sauf si le service navigateur, facultatif, est là pour l'observer.
 
 ## Limites assumées et documentées
 

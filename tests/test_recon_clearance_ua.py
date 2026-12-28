@@ -119,7 +119,8 @@ class TestReconReachesThroughClearance(unittest.TestCase):
             out = JsEndpoints().fire(Action("recon.js_endpoints", "app.test",
                                             params={"in_scope": ["app.test"]}))
         endpoints = [f.target for f in out if f.title.startswith("Endpoint in-scope :")]
-        self.assertGreaterEqual(len(endpoints), 5, f"surface découverte trop pauvre : {endpoints}")
+        # 4 et non 5 : `/static/app.js`, le script lui-même, n'est plus compté comme un endpoint.
+        self.assertGreaterEqual(len(endpoints), 4, f"surface découverte trop pauvre : {endpoints}")
         self.assertIn("https://app.test/api/orders", endpoints)
         self.assertIn("https://app.test/api/v2/secret", endpoints,   # extrait du JS récupéré DERRIÈRE le mur
                       "le JS in-scope n'a pas été récupéré : la clearance n'a pas porté")
