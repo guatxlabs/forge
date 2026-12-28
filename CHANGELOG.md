@@ -11,6 +11,13 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — `forge run --actions` puts the scope into the actions
+
+Only a campaign handed the scope to the modules that derive hosts or URLs. Fired from a file, a discovery
+therefore discarded everything it found, and `access_control.idor`, `access_control.privesc`,
+`auth.takeover` and `cors.credentials` had no scope check left on the URLs in their parameters. The target
+itself was still checked.
+
 ### Security — a redirect no longer takes the session out of the scope
 
 Surface recon follows redirects, and the session cookie and headers were copied to every hop. An in-scope

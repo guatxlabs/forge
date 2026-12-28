@@ -1435,6 +1435,8 @@ class Engine:
         # ne peut pas brider ou non selon la porte d'entrée. Idempotent : une action de campagne qui
         # repasse ici est inchangée.
         self._inject_rate_context(actions)
+        # … et le PÉRIMÈTRE, troisième contexte qui ne vivait que dans `_prepare`.
+        self._inject_scope_context(actions)
         self._say_run_cap()          # un run bridé l'ANNONCE avant son premier tir (no-op sans plafond)
         pool = _parallelism()
         if pool <= 1:
@@ -1810,12 +1812,18 @@ class Engine:
         # cible (domaine) est gatée par le ROE, mais ces modules produisent de NOUVEAUX hôtes (IP
         # d'origine, sous-domaines, URLs historiques, endpoints JS) qui DOIVENT être re-validés
         # fail-closed contre le scope avant d'être émis/connectés (miroir de l'injection IDOR ci-dessus).
+        self._inject_scope_context(actions)
+        self._inject_rate_context(actions)
+        return actions
+
+    def _inject_scope_context(self, actions: "Iterable[Action]") -> None:
+        """Pose le PÉRIMÈTRE dans les actions qui dérivent des hôtes ou des URLs — SOURCE UNIQUE de la
+        campagne et de `run()`. Sans lui, un module de découverte écarte tout ce qu'il trouve, et un
+        oracle à URLs dérivées perd son contrôle de périmètre par URL. Idempotent (`setdefault`)."""
         for a in actions:
             if a.kind in _SCOPE_INJECT_KINDS:
                 a.params.setdefault("in_scope", self.scope.in_scope)
                 a.params.setdefault("out_scope", self.scope.out_scope)
-        self._inject_rate_context(actions)
-        return actions
 
     def _inject_rate_context(self, actions: "Iterable[Action]") -> None:
         """Pose le DÉBIT de l'engagement dans `action.params` — SOURCE UNIQUE des deux chemins.

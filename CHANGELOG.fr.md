@@ -11,6 +11,13 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Corrigé — `forge run --actions` pose le périmètre dans les actions
+
+Seule la campagne transmettait le périmètre aux modules qui dérivent des hôtes ou des URLs. Tirée depuis un
+fichier, une découverte écartait donc tout ce qu'elle trouvait, et `access_control.idor`,
+`access_control.privesc`, `auth.takeover` et `cors.credentials` n'avaient plus de contrôle de périmètre sur
+les URLs de leurs paramètres. La cible elle-même restait contrôlée.
+
 ### Sécurité — une redirection n'emporte plus la session hors du périmètre
 
 La recon de surface suit les redirections, et le cookie comme les en-têtes de session étaient recopiés à
