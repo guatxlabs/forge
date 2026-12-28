@@ -23,6 +23,7 @@ All notable changes to Forge are documented here. The format is based on
 - `xss.execution` is proposed on every discovered parameter, and on POST forms in the auto-pentest, whose page
   is then rendered. It needs the browser service, otherwise it abstains. The payload replaces the original
   value, and it survives a page that decodes its address with `decodeURI`.
+- `nosql.probe` no longer proves an injection from a response that was missing, failed, or differed only once.
 - Parallel actions no longer share the browser tab: a navigation is held until its page is read.
 
 ### Fixed — a campaign no longer misleads itself on an authenticated site

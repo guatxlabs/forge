@@ -23,6 +23,7 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 - `xss.execution` est proposé sur chaque paramètre découvert, et en auto-pentest sur les formulaires POST, dont
   la page est ensuite rendue. Il exige le service navigateur, sinon il s'abstient. La charge remplace la valeur
   d'origine, et survit à une page qui décode son adresse avec `decodeURI`.
+- `nosql.probe` ne prouve plus une injection sur une réponse absente, en erreur, ou différente une seule fois.
 - Les actions parallèles ne se disputent plus l'onglet du navigateur : une navigation est tenue jusqu'à la
   lecture de sa page.
 

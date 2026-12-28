@@ -82,6 +82,13 @@ class NoSqlProbe(InjectionOracle):
                    "$eq/$lt narrow) prouvant que les opérateurs sont interprétés. Aucun dump (hash/statut "
                    "seulement). Sinon tested. CWE-943.")
 
+    def _holds(self, action, param, method, literal_hash, op_true, val_true):
+        """Rejoue l'opérateur puis le littéral : la différence tient-elle ?"""
+        _, t_st, t_body = self._send(action, f"{param}{op_true}", val_true, method)
+        _, _c_st, c_body = self._send(action, param, _NOSQL_GARBAGE, method)
+        return (t_st is not None and t_st < 500 and _body_hash(t_body) != literal_hash
+                and _body_hash(c_body) == literal_hash)
+
     def dry(self, action):
         param = action.params.get("param", "?")
         return (f"# différentiel d'opérateur sur {param} de {action.target} : {param}[$ne]=garbage "
@@ -115,7 +122,10 @@ class NoSqlProbe(InjectionOracle):
             # PREUVE : l'opérateur TRUE a BROADEN (diffère du littéral) ET l'opérateur FALSE est resté
             # NARROW (identique au littéral) -> les opérateurs sont INTERPRÉTÉS (injection NoSQL). Un
             # serveur qui traite tout littéralement OU qui erre uniformément -> t_hash == c_hash -> rejeté.
-            if t_hash != c_hash and f_hash == c_hash:
+            # Une réponse absente ou en erreur serveur diffère de tout : elle ne prouve rien. Et une
+            # perturbation d'un instant ne se reproduit pas, un opérateur interprété si.
+            if (t_st is not None and t_st < 500 and t_hash != c_hash and f_hash == c_hash
+                    and self._holds(action, param, method, c_hash, op_true, val_true)):
                 confirmed, ctx = True, f"{op_true} broaden / {op_false} narrow"
                 break
 
@@ -218,7 +228,7 @@ class LuceneProbe(InjectionOracle):
         if or_st is not None or and_st is not None:
             seen_network = True
         or_same = (or_st == base_st and _normalize_body(or_body) and _body_hash(or_body) == base_hash)
-        and_diff = _body_hash(and_body) != _body_hash(or_body)
+        and_diff = and_st is not None and and_st < 500 and _body_hash(and_body) != _body_hash(or_body)
         bool_confirmed = or_same and and_diff
 
         if not seen_network:
