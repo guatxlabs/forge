@@ -59,8 +59,12 @@ jobs:
         env:
           BASE_PR: ${{ github.event.pull_request.base.sha }}
           BASE_PUSH: ${{ github.event.before }}
+          # Sur une PR, `HEAD` est le commit de fusion fabriqué par GitHub, dont le committer est
+          # « GitHub » : le garde le refusait à chaque PR. On lit donc la tête réelle de la PR.
+          TETE_PR: ${{ github.event.pull_request.head.sha }}
         run: |
           set -eu
+          TETE="${TETE_PR:-HEAD}"
           # Plage : les commits AJOUTÉS par ce push / cette PR. Sur une branche neuve
           # (`before` = 000…0) ou un dispatch manuel, on retombe sur le dernier commit.
           #
@@ -73,8 +77,8 @@ jobs:
             echo "plage vérifiée : HEAD seul (pas de base lisible)"
             python3 scripts/check_commit_register.py --rev HEAD
           else
-            echo "plage vérifiée : $BASE..HEAD"
-            python3 scripts/check_commit_register.py --range "$BASE..HEAD"
+            echo "plage vérifiée : $BASE..$TETE"
+            python3 scripts/check_commit_register.py --range "$BASE..$TETE"
           fi
 
   # ---------------------------------------------------------------------------
