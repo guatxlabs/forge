@@ -11,6 +11,17 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Corrigé — une campagne ne se trompe plus elle-même sur un site authentifié
+
+- `rce.probe` ne prouve plus une exécution de commande à partir d'une page qui réaffiche son paramètre. Il
+  applique les contrôles de réflexion que `cmdi.probe` avait déjà.
+- Un lien qui bascule un réglage (`?waf=on`, `?debug=disable`) est signalé, ni suivi ni rejoué.
+- Un formulaire qui définit un mot de passe (saisie et confirmation) n'est pas rejoué : il changerait le
+  compte de test.
+- L'auto-pentest soumet un formulaire POST en POST. Une campagne ordinaire ne le fait pas, l'auto-pentest non
+  plus quand le formulaire annonce une suppression ou une déconnexion.
+- `ssrf.xspa` revérifie le port fermé après le scan, et ne rend aucun verdict si la cible a changé.
+
 ### Ajouté — les routes d'une application monopage
 
 `recon.js_endpoints` suit les morceaux que Vite et webpack chargent à la demande, et lit les chemins à partie

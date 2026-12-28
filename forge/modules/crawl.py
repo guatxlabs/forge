@@ -61,7 +61,7 @@ def names_state_change(text):
 def changes_state(url, text=""):
     """True si l'adresse ou le texte du lien annonce un changement d'état. Pur, ne lève jamais."""
     parts = urllib.parse.urlsplit(url)
-    return names_state_change(urllib.parse.unquote_plus(f"{parts.path}?{parts.query}") + " " + (text or ""))
+    return techniques.flips_setting(url) or names_state_change(urllib.parse.unquote_plus(f"{parts.path}?{parts.query}") + " " + (text or ""))
 
 
 def shape(url):

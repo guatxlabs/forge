@@ -397,6 +397,19 @@ class SsrfXspa(ScopeGuardedOracle):
                           f"`tested` ni `vulnerable` ; ports candidats non conclus={ports}."),
                 poc=self.dry(action))]
 
+        # (iii) CANAL QUI BASCULE — la cible peut changer d'état PENDANT le scan (pare-feu activé, session
+        #      perdue) : tous les ports sondés après la bascule se distinguent alors de la baseline.
+        #      Le port fermé de référence est donc rejoué APRÈS les ports, avant toute promotion.
+        if reachable and _probe_port(closed_ports[0])[0] != closed_sig:
+            return [self.degraded(
+                target=action.target,
+                title="XSPA non testé — la réponse au port FERMÉ a changé pendant le scan (canal instable)",
+                evidence=(f"cible={action.target} ; paramètre={param} ; hôte interne={internal_host} ; le port "
+                          f"fermé {closed_ports[0]}, rejoué après les ports, ne rend plus la réponse de "
+                          f"départ : la cible a changé d'état en cours de route et le différentiel "
+                          f"par-port est ininterprétable. Ports candidats non conclus={reachable}."),
+                poc=self.dry(action))]
+
         proven = bool(reachable)
         return [self.proof(
             target=action.target, proven=proven,

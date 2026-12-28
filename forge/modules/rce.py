@@ -139,12 +139,18 @@ class RceProbe(ScopeGuardedOracle):
                 if st is not None:
                     seen_network = True
                 b = body or ""
-                # PREUVE : le TOKEN echo OU le PRODUIT arithmétique apparaît -> la commande a été EXÉCUTÉE.
-                if token in b:
-                    executed, matched, how = True, payload, "token echo"
-                    break
+                # PREUVE FORTE — le PRODUIT : il n'est jamais envoyé, une réflexion ne peut pas le rendre.
                 if prod_s in b:
                     executed, matched, how = True, payload, "produit arithmétique"
+                    break
+                # PREUVE FAIBLE — le token est CONTENU dans la charge : une page qui réaffiche son paramètre
+                # le rend sans rien exécuter (mesuré sur DVWA `xss_r` : CRITICAL faux). Mêmes gardes que
+                # `cmdi.probe` : la commande ne revient pas telle quelle, et le token SEUL ne revient pas.
+                if token in b and cmd not in b:
+                    _w, c_st, c_body = self._send(action, token, method)
+                    if c_st is None or token in (c_body or ""):
+                        continue
+                    executed, matched, how = True, payload, "token echo (contrôle de réflexion passé)"
                     break
             if executed:
                 break

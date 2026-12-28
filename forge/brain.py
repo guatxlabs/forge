@@ -22,6 +22,7 @@ from urllib.parse import urlencode as _urlencode, urlsplit as _urlsplit, urlunsp
 from .roe import Action
 from .graph import EngagementGraph
 from .modules.oracle import Oracle          # PAYLOAD_SLOT : le créneau d'injection, source unique
+from .modules.crawl import changes_state as _changes_state
 from . import resource_profile
 from . import techniques
 
@@ -602,6 +603,8 @@ class HeuristicBrain(Brain):
 
     #: Borne DÉCLARÉE du fan-out par formulaire (un site en compte souvent plusieurs par page).
     MAX_FORMS_CHAINED = 6
+    #: Un formulaire POST modifie en général des données : la campagne ordinaire ne le soumet pas.
+    FORM_POST = False
 
     def _chain_from_forms(self, findings):
         """Actions dérivées des FORMULAIRES lus par `recon.forms`.
@@ -626,18 +629,20 @@ class HeuristicBrain(Brain):
             parsed = techniques.parse_form_title(f.get("title", ""))
             if not parsed or vus >= self.MAX_FORMS_CHAINED:
                 continue
-            _method, champs = parsed
+            method, champs = parsed
             endpoint = f.get("target")
-            if not endpoint:
+            if not endpoint or techniques.sets_password(nom for nom, _val, _inj in champs):
                 continue
             vus += 1
             query = _urlencode([(nom, val) for nom, val, _inj in champs])
             sp = _urlsplit(str(endpoint))
             porteuse = _urlunsplit((sp.scheme, sp.netloc, sp.path, query, ""))
-            out += self._endpoint_oracles(porteuse)
+            post = (self.FORM_POST and method == "POST"
+                    and not _changes_state(porteuse))
+            out += self._endpoint_oracles(porteuse, method="POST" if post else None)
         return out
 
-    def _endpoint_oracles(self, endpoint):
+    def _endpoint_oracles(self, endpoint, method=None):
         """Oracles de vérification CIBLÉS sur un endpoint in-scope découvert. IDOR + SQLi + XSS reflected
         sont TOUJOURS chaînés (SQLi/XSS dégradent proprement en `tested` sans param — jamais de faux
         positif). Si l'endpoint porte un ou plusieurs PARAMÈTRES de query (URL-décodés, valeurs VIDES
@@ -652,6 +657,9 @@ class HeuristicBrain(Brain):
         doublon entre vagues ET la variante param-portée gagne la course d'id sur l'auto-pentest (qui ne
         sème que l'id bare `kind:target`) ; les paramètres SUIVANTS portent un id suffixé (kind:target#param)
         pour coexister sans s'auto-écraser. Fan-out ≤ MAX_CHAIN_TARGETS × MAX_PARAMS_PER_ENDPOINT × |panel|."""
+        # Rejouer `?waf=on` règle la cible au lieu de la tester, et fausse toute la suite du run.
+        if techniques.flips_setting(endpoint):
+            return []
         params = self._query_params(endpoint)
         # IDOR (param-agnostique) : toujours chaîné, urls=[endpoint] (comptes/creds injectés par l'engine).
         out = [
@@ -686,6 +694,8 @@ class HeuristicBrain(Brain):
             inj = {"param": param}
             if value:
                 inj["value"] = value
+            if method:
+                inj["method"] = method
             for kind, v, c, cost, label in panel:
                 aid = f"{kind}:{endpoint}" if i == 0 else f"{kind}:{endpoint}#{param}"
                 out.append(_action(kind, endpoint, value=v, confidence=c, cost=cost, params=dict(inj),
@@ -752,6 +762,7 @@ class AutoPentestBrain(HeuristicBrain):
     (`_host_scoped_kinds`)."""
 
     GRAPHQL_MUTATIONS = True
+    FORM_POST = True
 
     def __init__(self, enabled_kinds=None):
         self.enabled = (set(enabled_kinds) if enabled_kinds is not None

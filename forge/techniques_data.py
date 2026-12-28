@@ -6,6 +6,7 @@ chaînes de remédiation `_R_*`, les tables `TECHNIQUES`/`SURFACE`/`CATALOG`, le
 découverte et les constantes de profil. Les VUES/RÉSOLVEURS dérivés vivent dans
 `forge/techniques.py` (qui ré-exporte ces noms : les chemins d'import publics restent stables).
 """
+import re
 from dataclasses import dataclass
 
 
@@ -699,6 +700,22 @@ def form_title(method, fields):
     for nom, val, inj in fields:
         parts.append(f"{'' if inj else '='}{nom}={val}")
     return f"{DISCOVERY_FORM_MARKER} — {str(method or 'GET').upper()} {{{','.join(parts)}}}"
+
+
+_SWITCH_VALUE = re.compile(r"[?&][^=&#]+=(?:on|off|enabled?|disabled?)(?=[&#]|$)", re.I)
+_PASSWORD_FIELD = re.compile(r"passw|passe|pwd", re.I)
+
+
+def flips_setting(url):
+    """True si l'URL porte un interrupteur (`?waf=on`, `?debug=disable`). La demander change un réglage de
+    la cible : on la signale, on ne la rejoue pas. Pur."""
+    return bool(_SWITCH_VALUE.search(str(url or "")))
+
+
+def sets_password(names):
+    """True si ces champs DÉFINISSENT un mot de passe (saisie et confirmation), à la différence d'une
+    connexion, qui n'en a qu'un. Le rejouer changerait le mot de passe du compte de test. Pur."""
+    return sum(bool(_PASSWORD_FIELD.search(str(n))) for n in names) >= 2
 
 
 def parse_form_title(title):

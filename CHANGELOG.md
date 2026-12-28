@@ -11,6 +11,16 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a campaign no longer misleads itself on an authenticated site
+
+- `rce.probe` no longer proves a command execution from a page that only echoes its parameter. It applies the
+  reflection controls that `cmdi.probe` already had.
+- A link that switches a setting (`?waf=on`, `?debug=disable`) is reported, not followed or replayed.
+- A form that sets a password (entry and confirmation) is not replayed: it would change the test account.
+- The auto-pentest submits a POST form as POST. An ordinary campaign does not, nor does the auto-pentest when
+  the form announces a deletion or a logout.
+- `ssrf.xspa` checks the closed port again after the scan, and gives no verdict if the target changed.
+
 ### Added — the routes of a single-page application
 
 `recon.js_endpoints` follows the chunks that Vite and webpack load on demand, and reads paths with a variable
