@@ -11,6 +11,14 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Ajouté — GraphQL : objets d'entrée, et découverte d'office en campagne
+
+`recon.graphql` atteint les champs des objets d'entrée (`createUser(input: {email})`), complète un appel
+avec les énumérations et les scalaires personnalisés obligatoires, et lit les schémas de plus de 200 Ko. Une
+campagne le lance d'office, sur les chemins usuels et sur un endpoint `/graphql` découvert, sans proposer les
+mutations. L'auto-pentest les propose, sauf celles dont le nom annonce une suppression ou une déconnexion :
+le paramètre `mutations` règle ce choix. Un argument `Int` ne reçoit plus de charge, le serveur la refusait.
+
 ### Ajouté — exploration d'un site avec la session
 
 Le module `recon.crawl` explore le site de lien en lien en portant la session du scope, et une campagne le

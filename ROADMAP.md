@@ -110,8 +110,9 @@ None of them is fixed by a simple patch.
 - **GraphQL API coverage** — the injection classes live there behind a single
   entry point, and the injection point is an argument inside the query. The engine can
   now reach it — body template with escaping of both nested contexts (GraphQL string
-  inside a JSON string), automatic chaining from schema introspection. Coverage
-  remains lower than on classic REST surfaces.
+  inside a JSON string), input objects included, automatic chaining from schema introspection. Out of
+  reach remain a schema whose introspection is disabled, and the mutations, which an ordinary campaign
+  does not propose because they change the target's data.
 - **A run's rate ceiling does not cover every third-party tool.** An HTTP tool that accepts a rate
   receives it, but each one separately: two tools fired together add up theirs. A tool with no rate
   setting escapes it, and the run names it. Conversely, control-plane traffic to the **operator's**

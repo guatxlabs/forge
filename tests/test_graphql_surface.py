@@ -22,8 +22,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from forge import modules as mods                                              # noqa: E402
 from forge import techniques as T                                              # noqa: E402
-from forge.brain import AutoPentestBrain                                       # noqa: E402
+from forge.brain import AutoPentestBrain, HeuristicBrain                       # noqa: E402
+from forge.graph import EngagementGraph                                        # noqa: E402
 from forge.roe import Action                                                   # noqa: E402
+from forge.schema import Finding, Target                                       # noqa: E402
 
 ENDPOINT = "http://app.test/graphql"
 
@@ -158,6 +160,108 @@ class TheBrainTurnsItIntoTests(unittest.TestCase):
     def test_un_finding_etranger_est_ignore(self):
         self.assertEqual(AutoPentestBrain()._chain_from_graphql(
             [{"title": "Endpoint in-scope : http://x/y", "target": "http://x/y"}]), [])
+
+
+def _nn(name, kind="SCALAR"):
+    return {"kind": "NON_NULL", "name": None, "ofType": {"kind": kind, "name": name}}
+
+
+def _opt(name, kind="SCALAR"):
+    return {"kind": kind, "name": name}
+
+
+#: Schéma dans la forme des API courantes : tout passe par un objet d'entrée.
+INPUT_SCHEMA = {"data": {"__schema": {
+    "queryType": {"name": "Query", "fields": [
+        {"name": "search", "type": _opt("Result", "OBJECT"), "args": [
+            {"name": "first", "type": _opt("Int")},
+            {"name": "where", "type": _nn("Filter", "INPUT_OBJECT")}]}]},
+    "mutationType": {"name": "Mutation", "fields": [
+        {"name": "createUser", "type": _opt("ID"), "args": [
+            {"name": "input", "type": _nn("UserInput", "INPUT_OBJECT")}]},
+        {"name": "resetPassword", "type": _opt("Boolean"), "args": [{"name": "email", "type": _nn("String")}]}]},
+    "types": [
+        {"kind": "INPUT_OBJECT", "name": "Filter", "inputFields": [
+            {"name": "text", "type": _opt("String")},
+            {"name": "status", "type": _nn("Status", "ENUM")},
+            {"name": "sort", "type": _opt("Status", "ENUM")},
+            {"name": "and", "type": _opt("Filter", "INPUT_OBJECT")}]},
+        {"kind": "INPUT_OBJECT", "name": "UserInput", "inputFields": [
+            {"name": "site", "type": _opt("URL")},
+            {"name": "born", "type": _nn("Date")},
+            {"name": "address", "type": _nn("Address", "INPUT_OBJECT")}]},
+        {"kind": "INPUT_OBJECT", "name": "Address", "inputFields": [{"name": "city", "type": _nn("String")}]},
+        {"kind": "ENUM", "name": "Status", "enumValues": [{"name": "OPEN"}, {"name": "CLOSED"}]}]}}}
+
+
+class InputObjectsAreReached(unittest.TestCase):
+
+    def _queries(self, payload=INPUT_SCHEMA):
+        acts = AutoPentestBrain()._chain_from_graphql(_fire(payload))
+        return {json.loads(a.params["body_template"])["query"] for a in acts}
+
+    def test_fields_of_an_input_object_become_injection_points(self):
+        self.assertEqual(self._queries(), {
+            '{search(where:{text:"__FORGE_PAYLOAD__",status:OPEN},first:1){__typename}}',
+            'mutation {createUser(input:{address:{city:"__FORGE_PAYLOAD__"},born:"2024-01-01"})}',
+            'mutation {createUser(input:{site:"__FORGE_PAYLOAD__",born:"2024-01-01",address:{city:"forge"}})}'})
+
+    def test_an_int_travels_with_the_call_but_never_carries_the_payload(self):
+        args = [T.parse_graphql_arg_title(f["title"]) for f in _fire(INPUT_SCHEMA)]
+        self.assertNotIn("first", [a[2] for a in args if a])
+
+    def test_a_reduced_introspection_is_tried_when_the_full_one_is_refused(self):
+        sent = []
+
+        def post(url, body, headers=None, timeout=15):
+            sent.append(json.loads(body)["query"])
+            return 200, json.dumps({"errors": [{"message": "query too large"}]} if len(sent) == 1 else SCHEMA)
+        o = mods.get("recon.graphql")
+        with mock.patch.object(type(o), "_post", staticmethod(post)):
+            out = o.fire(Action("recon.graphql", ENDPOINT, params={"in_scope": ["app.test"]}))
+        self.assertEqual(len(sent), 2)
+        self.assertTrue([f for f in out if T.parse_graphql_arg_title(f.title)])
+
+    def test_a_page_that_is_not_json_costs_one_request(self):
+        sent = []
+        o = mods.get("recon.graphql")
+        with mock.patch.object(type(o), "_post", staticmethod(lambda *a, **k: sent.append(1) or (200, "<html>"))):
+            o.fire(Action("recon.graphql", ENDPOINT, params={"in_scope": ["app.test"]}))
+        self.assertEqual(len(sent), 1)
+
+
+class MutationsAreGoverned(unittest.TestCase):
+
+    def _fields(self, **params):
+        o = mods.get("recon.graphql")
+        with mock.patch.object(type(o), "_post", staticmethod(lambda *a, **k: (200, json.dumps(INPUT_SCHEMA)))):
+            out = o.fire(Action("recon.graphql", ENDPOINT, params={"in_scope": ["app.test"], **params}))
+        return {a[1] for a in (T.parse_graphql_arg_title(f.title) for f in out) if a}, out[0].evidence
+
+    def test_the_name_of_a_mutation_can_exclude_it(self):
+        fields, said = self._fields()
+        self.assertEqual(fields, {"search", "createUser"})
+        self.assertIn("NON proposées aux oracles (1) : resetPassword", said)
+        self.assertEqual(self._fields(mutations="all")[0], {"search", "createUser", "resetPassword"})
+
+    def test_an_ordinary_campaign_proposes_no_mutation(self):
+        fields, said = self._fields(mutations_default=False)
+        self.assertEqual(fields, {"search"})
+        self.assertIn("createUser", said)
+        self.assertIn("createUser", self._fields(mutations_default=False, mutations=True)[0],
+                      "le réglage de l'opérateur l'emporte")
+
+    def test_both_brains_seed_the_module_with_their_own_default(self):
+        for brain, expected in ((HeuristicBrain, {"mutations_default": False}), (AutoPentestBrain, {})):
+            acts = {a.kind: a for a in brain().propose([Target("app.test", "url")])}
+            self.assertEqual(acts["recon.graphql"].params, expected)
+
+    def test_a_discovered_graphql_endpoint_is_introspected(self):
+        graph = EngagementGraph()
+        graph.add_finding(Finding(target=ENDPOINT, title=f"{T.DISCOVERY_ENDPOINT_MARKER} : {ENDPOINT}",
+                                  severity="INFO", category="recon", status="tested"))
+        targets = {a.target for a in HeuristicBrain().propose(graph) if a.kind == "recon.graphql"}
+        self.assertIn(ENDPOINT, targets)
 
 
 if __name__ == "__main__":

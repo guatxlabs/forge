@@ -726,6 +726,9 @@ _FORM_TITLE_RX = __import__("re").compile(r"—\s*([A-Z]+)\s*\{([^}]*)\}")
 def graphql_arg_title(operation, field, arg, returns_object=False, siblings=()):
     """Titre CANONIQUE d'un argument GraphQL découvert. `operation` ∈ {query, mutation}.
 
+    `arg` et les noms de `siblings` peuvent être des CHEMINS pointés (`input.email`) : le champ d'un objet
+    d'entrée. Un type `Enum.VALEUR` porte la valeur à écrire telle quelle.
+
     `returns_object` n'est PAS un détail cosmétique : GraphQL EXIGE une sélection de sous-champs sur
     un champ qui rend un objet, et l'INTERDIT sur un champ qui rend un scalaire. Générer la mauvaise
     forme produit « must have a selection of subfields » — une erreur de SYNTAXE que l'oracle lirait
@@ -764,7 +767,7 @@ def parse_graphql_arg_title(title):
 
 
 _GRAPHQL_ARG_RX = __import__("re").compile(
-    r"—\s*(query|mutation)\s+([A-Za-z_][\w]*)\(([A-Za-z_][\w]*)\)\s*\[(objet|scalaire)\]"
+    r"—\s*(query|mutation)\s+([A-Za-z_][\w]*)\(([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)\)\s*\[(objet|scalaire)\]"
     r"(?:\s*\{([^}]*)\})?")
 # recon.httpx / recon.nmap : service web DÉCOUVERT sur un port NON standard (ex. host:7100). Émis en
 # PLUS du finding de synthèse, target = `host:port` -> devient un nœud du graphe que le cerveau chaîne

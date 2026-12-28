@@ -15,7 +15,7 @@ model are described in [Architecture §2.3](ARCHITECTURE.md#23-the-module-regist
 >
 > ⚠️ **This table is an EXTRACT, not the complete catalog.** Measured on this tree
 > (`python3 -m forge.cli modules --json | python3 -c "import json,sys;print(len(json.load(sys.stdin)))"`):
-> the registry counts **90 modules**, of which **45 are described below** — the other 45 exist and can be
+> the registry counts **90 modules**, of which **46 are described below** — the other 44 exist and can be
 > fired, but do not have their row here yet. No module listed below is absent from the registry
 > (verified: 0 phantom entries). When in doubt, trust the command, not the page.
 
@@ -70,6 +70,7 @@ model are described in [Architecture §2.3](ARCHITECTURE.md#23-the-module-regist
 | `recon.httpx` | — | — | T1595 | httpx (bin/docker) | HTTP fingerprint (httpx): status, title, detected technologies. |
 | `recon.js_endpoints` | — | — | T1594 | stdlib | Fetches the in-scope pages and extracts the API routes/URLs referenced in their JavaScript. Endpoints never called. |
 | `recon.crawl` | — | — | T1594 | stdlib | Explores the site link by link **with the governed session** and emits the pages found. GET only, on the target's origin; no form submitted, no logout or deletion link followed. |
+| `recon.graphql` | — | — | T1595 | stdlib | Reads the schema of a GraphQL API and emits one finding per injectable argument, fields of input objects included (`createUser(input: {email})`). Injects nothing. Mutations whose name announces a deletion are not proposed; an ordinary campaign proposes none (param `mutations`: `true` or `"all"`). |
 | `recon.nmap` | — | — | T1046 | nmap (bin/docker) | Discovery of exposed services (`nmap -sV`) on the top 1000 ports by default. Opt-in param `full_ports` → `-p-` (full scan 1-65535, takes precedence over `ports`/`top_ports`). |
 | `recon.secrets` | — | — | T1552.001 | trufflehog/gitleaks | Detects EXPOSED SECRETS in reachable in-scope assets (JS bundles, config) through trufflehog OR gitleaks. Secret redacted. Absent/KO → skipped. |
 | `recon.subdomains` | — | — | T1590 | stdlib (crt.sh) | PASSIVE subdomain enumeration (crt.sh CT + optional passive DNS), locked to the in-scope roots. |

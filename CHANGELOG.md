@@ -11,6 +11,14 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added — GraphQL: input objects, and discovery by default in a campaign
+
+`recon.graphql` reaches the fields of input objects (`createUser(input: {email})`), completes a call with the
+required enums and custom scalars, and reads schemas above 200 KB. A campaign runs it by default, on the usual
+paths and on a discovered `/graphql` endpoint, without proposing mutations. The auto-pentest proposes them,
+except those whose name announces a deletion or a logout: the `mutations` parameter sets this choice. An `Int`
+argument no longer receives a payload, the server refused it.
+
 ### Added — exploring a site with the session
 
 The `recon.crawl` module explores the site link by link while carrying the scope's session, and a campaign

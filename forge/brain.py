@@ -81,6 +81,39 @@ _NEUTRAL_ARG = {"String": '"forge"', "ID": '"1"', "Int": "1", "Float": "1.0", "B
 _NEUTRAL_DEFAUT = _NEUTRAL_ARG["String"]
 
 
+#: Scalaires PERSONNALISÉS courants, reconnus au nom : une chaîne quelconque y serait refusée.
+_NEUTRAL_CUSTOM = (("datetime", '"2024-01-01T00:00:00Z"'), ("timestamp", '"2024-01-01T00:00:00Z"'),
+                   ("date", '"2024-01-01"'), ("uuid", '"00000000-0000-4000-8000-000000000001"'),
+                   ("email", '"forge@example.invalid"'), ("url", '"https://example.invalid/"'),
+                   ("uri", '"https://example.invalid/"'), ("json", "{}"), ("decimal", "1"), ("bigint", "1"))
+
+
+def _neutral_literal(type_name):
+    """Littéral GraphQL neutre pour un type (`Enum.VALEUR` rend la valeur). Pur, ne lève jamais."""
+    if type_name.startswith("Enum."):
+        return type_name[5:]
+    if type_name in _NEUTRAL_ARG:
+        return _NEUTRAL_ARG[type_name]
+    low = type_name.lower()
+    return next((lit for word, lit in _NEUTRAL_CUSTOM if word in low), _NEUTRAL_DEFAUT)
+
+
+def _graphql_args(leaves):
+    """Arguments d'un appel GraphQL depuis [(chemin pointé, littéral)] : `input.a` et `input.b` deviennent
+    `input:{a:…,b:…}`. Pur."""
+    tree: dict = {}
+    for path, literal in leaves:
+        *parents, name = path.split(".")
+        node = tree
+        for part in parents:
+            node = node.setdefault(part, {})
+        node[name] = literal
+
+    def render(node):
+        return ",".join(f"{k}:{'{' + render(v) + '}' if isinstance(v, dict) else v}" for k, v in node.items())
+    return render(tree)
+
+
 def _as_graph(graph_state):
     """Accepte un EngagementGraph (nouveau contrat) OU une list[Target] (ancien contrat).
 
@@ -312,6 +345,7 @@ class HeuristicBrain(Brain):
                             desc="endpoints référencés dans le JS (cartographie -> oracles)"),
                     _action("recon.crawl", host, value=0.3, confidence=0.5, cost=1,
                             desc="exploration du site avec la session gouvernée (cartographie -> oracles)"),
+                    self._graphql_action(host, "schéma GraphQL sur les chemins usuels (cartographie -> oracles)"),
                     _action("recon.urls", host, value=0.3, confidence=0.5, cost=1,
                             desc="URLs historiques passives (cartographie -> oracles)"),
                 ]
@@ -466,7 +500,17 @@ class HeuristicBrain(Brain):
                 or techniques.DISCOVERY_HISTORICAL_URL_MARKER in str(f.get("title", "")))
                for f in findings):
             out += self._endpoint_oracles(host)
+            if _urlsplit(str(host)).path.rstrip("/").endswith(("/graphql", "/gql")):
+                out.append(self._graphql_action(host, "schéma de l'endpoint GraphQL découvert (chaîné)"))
         return out
+
+    #: Une campagne ordinaire propose-t-elle les MUTATIONS GraphQL aux oracles ? Elles modifient les données
+    #: de la cible : seul l'auto-pentest, qui déroule tout le catalogue, le fait d'office.
+    GRAPHQL_MUTATIONS = False
+
+    def _graphql_action(self, target, desc):
+        return _action("recon.graphql", target, value=0.3, confidence=0.5, cost=1, desc=desc,
+                       params={} if self.GRAPHQL_MUTATIONS else {"mutations_default": False})
 
     # Panel d'oracles à INJECTION param-drivés chaîné sur un endpoint PORTEUR d'un paramètre de query
     # (en PLUS d'IDOR/SQLi/XSS toujours chaînés). Chacun requiert `params.param` (sinon « config manquante ») :
@@ -528,9 +572,9 @@ class HeuristicBrain(Brain):
             # On donne aux frères une valeur NEUTRE PAR TYPE : on complète un APPEL, on ne devine
             # aucun secret. Un champ gaté par une authentification restera non concluant — c'est le
             # bon sens de l'erreur, et l'opérateur qui connaît les valeurs fournit son gabarit.
-            co = "".join(f",{n}:{_NEUTRAL_ARG.get(t, _NEUTRAL_DEFAUT)}" for n, t in siblings)
-            tmpl = _json.dumps({"query": '%s{%s(%s:"%s"%s)%s}' % (
-                "" if op == "query" else "mutation ", field, arg, slot, co, selection)})
+            call = _graphql_args([(arg, f'"{slot}"')] + [(n, _neutral_literal(t)) for n, t in siblings])
+            tmpl = _json.dumps({"query": "%s{%s(%s)%s}" % (
+                "" if op == "query" else "mutation ", field, call, selection)})
             params = {"param": arg, "method": "POST",
                       "headers": {"Content-Type": "application/json"},
                       "body_template": tmpl}
@@ -699,6 +743,8 @@ class AutoPentestBrain(HeuristicBrain):
     donc la borne `rc != 0` de `blindness.tool_did_not_run` ne peut PAS voir ce silence : une action
     qui n'a RIEN pu regarder affirmait avoir vérifié. Ici on ne réécrit pas le garde — on l'APPLIQUE
     (`_host_scoped_kinds`)."""
+
+    GRAPHQL_MUTATIONS = True
 
     def __init__(self, enabled_kinds=None):
         self.enabled = (set(enabled_kinds) if enabled_kinds is not None

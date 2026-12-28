@@ -110,8 +110,9 @@ Aucun ne se corrige par un simple correctif.
 - **Couverture des API GraphQL** — les classes d'injection y vivent derrière un point d'entrée
   unique, et le point d'injection est un argument à l'intérieur de la requête. Le moteur sait
   désormais l'atteindre — gabarit de corps avec échappement des deux contextes imbriqués (chaîne
-  GraphQL dans chaîne JSON), chaînage automatique depuis l'introspection du schéma. La couverture
-  reste inférieure à celle des surfaces REST classiques.
+  GraphQL dans chaîne JSON), objets d'entrée compris, chaînage automatique depuis l'introspection du schéma. Restent
+  hors d'atteinte un schéma dont l'introspection est désactivée et les mutations, qu'une campagne
+  ordinaire ne propose pas parce qu'elles modifient les données de la cible.
 - **Le plafond de débit d'un run ne couvre pas tous les outils tiers.** Un outil HTTP qui accepte un
   débit le reçoit, mais chacun séparément : deux outils tirés ensemble additionnent les leurs. Un outil
   sans réglage de débit y échappe, et le run le nomme. À l'inverse, le trafic de plan de contrôle vers

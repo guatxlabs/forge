@@ -51,12 +51,17 @@ _STATE_TOKENS = re.compile(
     r"(?![a-z])")
 
 
+def names_state_change(text):
+    """True si `text` nomme un changement d'état, `camelCase` compris (`resetPassword`). Pur."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text or "")
+    flat = unicodedata.normalize("NFKD", spaced).encode("ascii", "ignore").decode().lower()
+    return bool(_STATE_WORDS.search(flat) or _STATE_TOKENS.search(flat))
+
+
 def changes_state(url, text=""):
     """True si l'adresse ou le texte du lien annonce un changement d'état. Pur, ne lève jamais."""
     parts = urllib.parse.urlsplit(url)
-    raw = urllib.parse.unquote_plus(f"{parts.path}?{parts.query}") + " " + (text or "")
-    flat = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().lower()
-    return bool(_STATE_WORDS.search(flat) or _STATE_TOKENS.search(flat))
+    return names_state_change(urllib.parse.unquote_plus(f"{parts.path}?{parts.query}") + " " + (text or ""))
 
 
 def shape(url):

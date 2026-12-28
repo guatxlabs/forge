@@ -177,7 +177,7 @@ single operator / small MSSP. See [`DEPLOYMENT.md`](DEPLOYMENT.md) § Architectu
 
 **How many modules and which techniques?**
 90 modules in the registry (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`) (recon, proof oracles, evasion, connectors), each tagged with MITRE ATT&CK.
-Partial table: [MODULES.md](MODULES.md) (an EXTRACT written by hand: 45 of the 90; the complete list is the output of `python3 -m forge.cli modules --json`).
+Partial table: [MODULES.md](MODULES.md) (an EXTRACT written by hand: 46 of the 90; the complete list is the output of `python3 -m forge.cli modules --json`).
 
 **How do I back up / migrate without losing the audit?**
 The three coupled artefacts (DB + ledger + `.ed25519` key) travel together. Backup always

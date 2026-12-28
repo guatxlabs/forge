@@ -50,6 +50,8 @@ _SCOPE_INJECT_KINDS = frozenset({
     "recon.content", "recon.secrets", "recon.waf",
     # exploration de lien en lien : chaque lien est re-validé avant d'être visité ou émis.
     "recon.crawl",
+    # chemins d'endpoint usuels dérivés de la cible, sondés un par un sous le périmètre injecté.
+    "recon.graphql",
     # DÉCOUVERTE backed-browser (evasion.discover) : navigue derrière le WAF et EXTRAIT des endpoints
     # à runtime -> mêmes garanties que recon.js_endpoints : le périmètre injecté sert à RE-VALIDER
     # fail-closed chaque endpoint découvert avant émission (le scope-guard du module en dépend).

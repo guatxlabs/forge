@@ -95,7 +95,7 @@ default, **auto-neutralisation** if the underlying tool is absent, **zero side e
 
 The **90 shipped modules** (MEASURED on 2026-12-28: `python3 -m forge.cli modules --json`) cover passive/active recon, evidence-backed oracles (IDOR, SSRF, auth/ATO, CORS,
 SSTI, path-traversal, SQLi, XSS, open-redirect, CSRF, JWT, GraphQL), browser-automation evasion, and
-connectors (MSF, Burp). A partial table (an EXTRACT: 45 of the 90) is in
+connectors (MSF, Burp). A partial table (an EXTRACT: 46 of the 90) is in
 **[MODULES.md](MODULES.md)**, the complete list is the output of `python3 -m forge.cli modules --json`; their "evidence-backed" logic in [Concepts §3](CONCEPTS.md#3-evidence-backed-oracles).
 
 ### 2.4 The detection collectors (`forge/collectors/`)
