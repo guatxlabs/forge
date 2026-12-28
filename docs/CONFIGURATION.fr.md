@@ -322,11 +322,23 @@ valeur **et le réglage d'origine**, plus une entrée de ledger `engine.run_rate
 **observé** et les secondes d'attente imposées, également exposés dans `Engine.coverage()['run_rate']`.
 Un frein invisible est pire qu'un frein absent : l'opérateur conclurait que forge est lent.
 
-**Portée honnête** : le plafond borne ce qui passe par le chokepoint HTTP des oracles
-(`Oracle._http`) — les **43 modules natifs** dérivés d'`Oracle` (MESURÉ le 2026-11-24, sur 69
-kinds natifs : `python3 -c "import forge.modules; from forge.modules.registry import REGISTRY; from forge.modules.oracle import Oracle; print(sum(issubclass(c, Oracle) for c in REGISTRY.values()))"`). Un **sous-process** (nuclei, feroxbuster, naabu…) n'y
-passe pas ; son débit se bride par **son propre drapeau**, c'est-à-dire par `rate_explicit` (§2bis).
-Pour brider *réellement tout* : `"rate_explicit": true` — qui arme les deux à la fois.
+**Portée honnête** : le plafond agit de deux façons.
+
+- **Les 43 modules natifs** dérivés d'`Oracle` partagent un seul seau, au point de passage
+  `Oracle._http` : c'est leur débit **total** qui tient sous `N`. (MESURÉ le 2026-11-24, sur 69 kinds
+  natifs : `python3 -c "import forge.modules; from forge.modules.registry import REGISTRY; from forge.modules.oracle import Oracle; print(sum(issubclass(c, Oracle) for c in REGISTRY.values()))"`.)
+- **Les outils HTTP qui visent la cible** (`nuclei`, `httpx`, `ffuf`, `feroxbuster`, `katana`, `sqlmap`,
+  `wfuzz`, `dalfox`, `wpscan`) reçoivent le plus serré de `rate` et du plafond, par leur propre drapeau.
+  Chacun est borné **séparément** : deux outils tirés ensemble additionnent leurs débits. Un drapeau en
+  req/s est un entier, donc son plancher est 1 req/s même sous un plafond plus bas. Le délai de `sqlmap`
+  s'applique par fil : `threads: 4` multiplie son débit d'autant.
+
+**Ce qui échappe au plafond est nommé.** Les scanners de ports (`naabu`, `nmap`) gardent leur opt-in
+`rate_explicit`, et certains outils n'ont aucun réglage de débit (`nikto`, `whatweb`, `wafw00f`, `testssl`,
+ZAP, le scanner de Burp). Au premier tir de chacun, le run écrit une ligne `[DÉBIT RUN]` et une entrée de
+ledger `engine.run_rate_uncapped` ; la liste est dans `Engine.coverage()['run_rate']['uncapped_tools']`.
+`dnsx` et `subfinder` interrogent des résolveurs et des sources publiques, pas la cible : ils suivent
+`rate` et ne sont pas concernés.
 
 ---
 

@@ -112,11 +112,10 @@ None of them is fixed by a simple patch.
   now reach it — body template with escaping of both nested contexts (GraphQL string
   inside a JSON string), automatic chaining from schema introspection. Coverage
   remains lower than on classic REST surfaces.
-- **The rate only bounds what Forge emits itself.** The ceiling applies to the engine's HTTP
-  choke point. A third-party tool driven by Forge that hits the target through its own client — the
-  scanner of an intercepting proxy, for example — emits traffic that this ceiling does not see.
-  Conversely, control-plane traffic to the **operator's** services is
-  deliberately not counted against the target's request budget.
+- **A run's rate ceiling does not cover every third-party tool.** An HTTP tool that accepts a rate
+  receives it, but each one separately: two tools fired together add up theirs. A tool with no rate
+  setting escapes it, and the run names it. Conversely, control-plane traffic to the **operator's**
+  services is deliberately not counted against the target's request budget.
 - **Authenticated surfaces** — reaching an application's internal pages requires carrying a
   session through to the discovery tools. Tools that do not declare a header or
   cookie parameter explore anonymously and therefore only see the public surface.

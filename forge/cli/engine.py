@@ -186,11 +186,11 @@ def _apply_run_rate(args, scope, say=None):
     qu'on ne serre pas : deux cibles ont cessé de répondre pendant une session pendant qu'il dormait
     à `0`, sa valeur par défaut.
 
-    PORTÉE, et elle est étroite À DESSEIN : ce plafond ne borne que le chokepoint HTTP des oracles
-    natifs (`Oracle._http`). Les sous-process (nuclei, naabu, feroxbuster) gardent LEUR débit — c'est
-    la raison documentée pour laquelle aucun plafond n'est armé par défaut (`rate: 5` imposé à naabu le
-    fait passer de 1,1 min à 3,6 h : un frein d'office effondrerait la couverture). Pour brider AUSSI
-    les outils, le levier reste `scope.rate_explicit`, qui dérive leurs propres drapeaux.
+    PORTÉE. Les oracles natifs partagent UN seau : leur total tient sous le plafond. Les outils HTTP qui
+    visent la cible (nuclei, feroxbuster, katana, sqlmap…) reçoivent chacun le plafond par leur propre
+    drapeau, mais leurs débits s'additionnent s'ils tournent ensemble. Restent dehors les scanners de
+    ports (`rate: 5` imposé à naabu le fait passer de 1,1 min à 3,6 h : `scope.rate_explicit` les bride)
+    et les outils sans réglage de débit (nikto, whatweb, testssl…) : le run les NOMME quand ils tirent.
 
     `--run-rate 0` DÉSARME explicitement un plafond que le scope avait armé (même sémantique que
     `run_rate: 0` dans le scope, qui prime sur `rate_explicit`). Sans le drapeau, RIEN ne change :
@@ -222,8 +222,9 @@ def _apply_run_rate(args, scope, say=None):
     scope.run_rate = val
     scope.run_rate_source = "--run-rate" if val > 0 else ""
     (say or (lambda line: print(line, flush=True)))(
-        f"[DÉBIT RUN] plafond {'armé à %g req/s' % val if val > 0 else 'DÉSARMÉ'} par --run-rate "
-        f"(portée : les oracles natifs ; les sous-process gardent leur propre débit).")
+        f"[DÉBIT RUN] plafond armé à {val:g} req/s par --run-rate (oracles natifs : débit total ; outils "
+        f"HTTP : chacun ; un outil hors plafond est nommé)." if val > 0 else
+        "[DÉBIT RUN] plafond DÉSARMÉ par --run-rate.")
     return scope
 
 

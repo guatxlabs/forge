@@ -199,6 +199,44 @@ def _http_request_rate_kinds():
 _HTTP_RATE_FLAG_KINDS = _http_request_rate_kinds()
 
 
+def _target_http_tool_kinds():
+    """Outils BRIDABLES dont le trafic HTTP vise la cible — dérivé de `ToolSpec.speaks_http`.
+
+    C'est ce qui sépare katana ou sqlmap de `recon.dnsx` et `recon.subfinder`, dont les requêtes partent
+    vers des résolveurs et des sources publiques : le plafond de run protège la CIBLE, il ne les concerne
+    pas. Trois natifs s'y ajoutent, leur argv étant construit en Python (`recon.content` = ffuf). Ne lève
+    jamais (registre illisible -> les seuls natifs)."""
+    out = {"web.nuclei", "recon.httpx", "recon.content"}
+    try:
+        out.update(k for k in _TOOLSPEC_RATE_KINDS if mods.get(k).spec.speaks_http)
+    except Exception:                                        # noqa: BLE001
+        pass
+    return frozenset(out)
+
+
+_TARGET_HTTP_TOOL_KINDS = _target_http_tool_kinds()
+# Visent la cible sans réglage de débit, et sans `{target_url}` qui permettrait de le dériver.
+_UNCAPPED_NATIVE_KINDS = frozenset({"web.testssl", "burp.scan"})
+# Scanners de PORTS : ils comptent en paquets et gardent leur opt-in (`rate_explicit`) même sous plafond
+# de run — bridés à 5 paquets/s, 65 535 ports prennent 3,6 h. Leur tir sous plafond est ANNONCÉ.
+_PACKET_TOOL_KINDS = frozenset({"recon.nmap", "recon.naabu"})
+
+
+def _capped_tool_rate(kind, rate, cap):
+    """Débit à donner à un OUTIL sous un plafond de run `cap` : le plus serré des deux.
+
+    Un drapeau en req/s est un ENTIER : la valeur est arrondie vers le bas, avec un plancher de 1 (sous
+    1 req/s, l'outil ne sait pas descendre plus bas). Un drapeau en DÉLAI accepte une fraction. Pur."""
+    try:
+        rate = float(rate)
+    except (TypeError, ValueError):
+        rate = 0.0
+    value = min(rate, cap) if rate > 0 else cap
+    if kind in _HTTP_RATE_FLAG_KINDS or kind == "recon.content":
+        return max(1, int(value))
+    return value
+
+
 # --- PARALLÉLISME INTRA-VAGUE BORNÉ (G3) ----------------------------------------------------------
 # L'exécution d'une action se scinde en DEUX temps (cf. Engine._decide_blocking / _apply) :
 #   (1) le TIR bloquant (module.fire/dry — sous-process nikto/nuclei/testssl, I/O réseau) qui LIBÈRE le
@@ -594,6 +632,7 @@ class Engine:
         self._run_cap = (throttle.RunCap(rate_cap, source=getattr(scope, "run_rate_source", ""))
                          if rate_cap > 0 else None)
         self._run_cap_said = False                       # le plafond est ANNONCÉ une seule fois
+        self.uncapped_tools: list[str] = []              # outils tirés HORS du plafond (dits une fois)
         # MAGASIN DE PREUVES (`evidence.Store`) ou None. None = DÉFAUT : aucun contexte de capture
         # n'est lié autour de `fire()`, donc `Oracle._http` n'enregistre pas un octet et le ledger
         # reste byte-identique à l'historique. Opt-in par `--evidence` seulement.
@@ -1073,8 +1112,34 @@ class Engine:
         if cap is None:
             return {}
         out = cap.observed()
-        out.update({"cap": cap.rate, "source": cap.source or "scope"})
+        out.update({"cap": cap.rate, "source": cap.source or "scope",
+                    "uncapped_tools": list(self.uncapped_tools)})
         return out
+
+    def _note_uncapped_tool(self, action: Action, module: Any) -> None:
+        """CONSTAT UNIQUE par kind d'un outil tiré HORS du plafond de run (progression + ledger
+        `engine.run_rate_uncapped`). No-op sans plafond armé.
+
+        Deux familles : les outils qui parlent HTTP à la cible sans avoir reçu de débit (lu sur le module
+        TIRÉ, donc un outil ajouté par `--toolspec` est vu aussi) et les scanners de ports, bridables
+        seulement sur `rate_explicit`. Leur silence ferait croire que le chiffre annoncé couvre tout le
+        trafic. `recon.curl` est exempté : une action = une requête. Appelé
+        depuis `_apply` (thread principal, ordre déterministe)."""
+        kind = action.kind
+        if self._run_cap is None or kind in self.uncapped_tools:
+            return
+        if action.params.get("rate") or kind == "recon.curl":
+            return
+        if kind in _PACKET_TOOL_KINDS:
+            why = "scanner de ports, bridé seulement par `rate_explicit`"
+        elif kind in _UNCAPPED_NATIVE_KINDS or getattr(getattr(module, "spec", None), "speaks_http", False):
+            why = "aucun débit ne lui est transmis"
+        else:
+            return
+        self.uncapped_tools.append(kind)
+        self._emit(f"[DÉBIT RUN] {kind} échappe au plafond de {self._run_cap.rate:g} req/s : {why}.")
+        if self.ledger:
+            self.ledger.append("engine.run_rate_uncapped", {"kind": kind, "reason": why})
 
     def _note_non_target(self, target: str, family: str) -> None:
         """CONSTAT UNIQUE par cible non-ciblable : « ce n'est pas une cible, c'est le mur ». Dit UNE FOIS
@@ -1145,6 +1210,9 @@ class Engine:
         # verdict, pour que l'ordre du ledger reste déterministe (thread principal, ordre d'action).
         if pending.egress_note:
             self._note_tool_egress(*pending.egress_note)
+
+        if pending.is_fire and not pending.dead_skip and not pending.budget_skip:
+            self._note_uncapped_tool(action, module)
 
         # GATE DE BUDGET — le tir a été AUTORISÉ (la `roe.decision` FIRE ci-dessus le dit, et c'est
         # voulu : la gouvernance n'a rien refusé) mais il n'a pas été DÉMARRÉ, faute de temps. SKIP
@@ -1763,9 +1831,17 @@ class Engine:
         de 30 sondes en 30 ms) et les drapeaux CLI de débit des outils. Les deux étages sont
         distincts et ne se remplacent pas.
 
+        SOUS PLAFOND DE RUN, un outil HTTP qui vise la cible reçoit le plus serré de `rate` et du
+        plafond. Sans cela, `--run-rate 2` laissait feroxbuster au `rate: 5` du scope et sqlmap sans
+        aucun délai : l'outil dépassait à lui seul le plafond annoncé pour tout le run. Chaque outil est
+        borné SÉPARÉMENT ; tirés en même temps, leurs débits s'additionnent encore.
+
         Idempotente (`setdefault` partout) : une action de campagne qui repasse ici est INCHANGÉE."""
+        cap = self._run_cap.rate if self._run_cap is not None else 0.0
         for a in actions:
-            if a.kind in _RATE_LIMITED_KINDS:                # débit ROE -> borne le trafic actif du module
+            if cap > 0 and a.kind in _TARGET_HTTP_TOOL_KINDS:
+                a.params.setdefault("rate", _capped_tool_rate(a.kind, self.scope.rate, cap))
+            elif a.kind in _RATE_LIMITED_KINDS:                # débit ROE -> borne le trafic actif du module
                 a.params.setdefault("rate", self.scope.rate)
             elif a.kind in _HTTP_RATE_FLAG_KINDS:
                 # OUTIL QUI COMPTE EN REQUÊTES HTTP : suit `rate` SANS attendre `rate_explicit`.
@@ -1789,6 +1865,8 @@ class Engine:
                 rf = float(r)
             except (TypeError, ValueError):
                 rf = 0.0
+            if 0 < cap < rf and a.kind in _ORACLE_RATE_KINDS:
+                rf = cap                                     # sqlmap lancé par `sqli.probe` : même plafond
             if rf > 0:
                 a.params.setdefault("rate_delay_s", f"{1.0 / rf:.3f}")
                 a.params.setdefault("rate_delay_ms", str(max(1, round(1000.0 / rf))))

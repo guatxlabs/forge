@@ -65,7 +65,7 @@ Exécute une **liste d'actions** via la gate ROE.
 | `--memory <M>` | Store mémoire (dedup des findings). |
 | `--memory-mode exact\|jaccard\|embeddings` | Backend de dedup de `--memory`. `exact` (défaut) : clé normalisée cible+catégorie+titre. `jaccard` : dedup floue stdlib (même cible + titre similaire). `embeddings` : dedup sémantique — exige `sentence-transformers` **et** un modèle déjà en cache local ; dégrade vers `jaccard` si indisponible. |
 | `--memory-allow-download` | Autorise la sortie réseau qui télécharge le modèle d'embeddings. Sans ce drapeau, le modèle est chargé **hors-ligne** : absent du cache → repli `jaccard`, aucun egress. |
-| `--run-rate <N>` | Plafond de débit de CE run (req/s), sans modifier le scope. `0` désarme celui du scope ; absent, le scope décide. Portée : les oracles natifs, pas les outils externes. |
+| `--run-rate <N>` | Plafond de débit de CE run (req/s), sans modifier le scope. `0` désarme celui du scope ; absent, le scope décide. Portée : les oracles natifs ensemble, et chaque outil HTTP qui vise la cible ; le run nomme les outils qui y échappent. |
 | `--no-preflight` | Ne vérifie pas les sessions avant de tirer (voir `forge preflight`). |
 | `--evidence <F>` | Conserve dans `<F>` les échanges HTTP qui justifient chaque finding prouvé (voir `forge evidence`). Absent, rien n'est capturé. |
 ```bash

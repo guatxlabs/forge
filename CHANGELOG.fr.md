@@ -38,6 +38,13 @@ cible ne distingue pas un compte d'un anonyme. `--no-preflight` rétablit le com
 action lue dans un fichier reçoit aussi sa classe et son caractère `exploit` depuis la table des
 techniques : elle peut donc exiger `allow_exploit` là où elle ne le faisait pas.
 
+### Modifié — le plafond de débit d'un run atteint les outils HTTP
+
+Sous `run_rate` ou `--run-rate`, un outil HTTP qui vise la cible reçoit le plus serré de `rate` et du
+plafond. Avant, il gardait le `rate` du scope, ou aucun délai pour `sqlmap`, `wfuzz`, `dalfox` et `wpscan`.
+Un outil qui échappe au plafond est nommé à son premier tir. Sans plafond, rien ne change. Détail :
+[CONFIGURATION §2ter](docs/CONFIGURATION.fr.md).
+
 ### Modifié — le rapport client et les sondes d'injection de prompt
 
 Le rapport d'engagement gagne un avis d'audit, des constats numérotés et une partie sur ses limites. Le

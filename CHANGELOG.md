@@ -37,6 +37,13 @@ does not tell an account apart from an anonymous visitor. `--no-preflight` resto
 An action read from a file also gets its class and its `exploit` nature from the technique table: it may
 therefore require `allow_exploit` where it did not before.
 
+### Changed — a run's rate ceiling reaches the HTTP tools
+
+Under `run_rate` or `--run-rate`, an HTTP tool aimed at the target receives the tighter of `rate` and the
+ceiling. Before, it kept the scope's `rate`, or no delay at all for `sqlmap`, `wfuzz`, `dalfox` and
+`wpscan`. A tool that escapes the ceiling is named on its first shot. Without a ceiling, nothing changes.
+Details: [CONFIGURATION §2ter](docs/CONFIGURATION.md).
+
 ### Changed — the client report and the prompt-injection probes
 
 The engagement report gains an audit opinion, numbered findings and a section on its limits. The Python

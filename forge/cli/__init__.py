@@ -306,13 +306,14 @@ def build_parser():
     # PLAFOND DE DÉBIT DU RUN, armable EN LIGNE DE COMMANDE. Le mécanisme (deux étages chaînés +
     # back-off 429/503) existait déjà dans `forge/throttle.py` ; il ne s'armait QUE par `scope.run_rate`,
     # donc en éditant un fichier — pour une valeur qui dépend de la cible du jour, pas du périmètre.
-    # Cf. `_apply_run_rate` pour la portée exacte (oracles natifs ; les sous-process gardent le leur).
+    # Cf. `_apply_run_rate` pour la portée exacte (oracles natifs, et outils HTTP qui visent la cible).
     engage.add_argument("--run-rate", dest="run_rate", metavar="REQ_PAR_S",
                         help="plafond de débit du RUN (req/s) pour CE run, partagé par toutes les "
                              "actions et tous les workers — sans éditer scope.json. 0 = DÉSARME un "
                              "plafond que le scope avait armé. Absent = le scope décide (défaut : aucun "
-                             "plafond). Portée : les oracles natifs ; pour brider aussi les outils "
-                             "externes, utiliser scope.rate_explicit")
+                             "plafond). Portée : les oracles natifs ensemble, et chaque outil HTTP qui "
+                             "vise la cible ; pour brider aussi les scanners de ports, utiliser "
+                             "scope.rate_explicit")
     # MAGASIN DE PREUVES — la paire requête/réponse qui JUSTIFIE un finding, en sidecar du ledger.
     # Posé sur le parent `engage` (donc disponible à `run`, `campaign` ET `retest` : un retest qui
     # re-prouve un finding est exactement le moment où l'on veut capturer l'échange à joindre au

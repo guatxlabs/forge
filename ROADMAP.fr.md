@@ -112,11 +112,10 @@ Aucun ne se corrige par un simple correctif.
   désormais l'atteindre — gabarit de corps avec échappement des deux contextes imbriqués (chaîne
   GraphQL dans chaîne JSON), chaînage automatique depuis l'introspection du schéma. La couverture
   reste inférieure à celle des surfaces REST classiques.
-- **Le débit ne borne que ce que Forge émet lui-même.** Le plafond porte sur le point de passage
-  HTTP du moteur. Un outil tiers piloté par Forge qui frappe la cible par son propre client — le
-  scanner d'un proxy d'interception, par exemple — émet un trafic que ce plafond ne voit pas. À
-  l'inverse, le trafic de plan de contrôle vers les services **de l'opérateur** n'est
-  délibérément pas compté contre le budget de requêtes de la cible.
+- **Le plafond de débit d'un run ne couvre pas tous les outils tiers.** Un outil HTTP qui accepte un
+  débit le reçoit, mais chacun séparément : deux outils tirés ensemble additionnent les leurs. Un outil
+  sans réglage de débit y échappe, et le run le nomme. À l'inverse, le trafic de plan de contrôle vers
+  les services **de l'opérateur** n'est délibérément pas compté contre le budget de requêtes de la cible.
 - **Surfaces authentifiées** — atteindre les pages internes d'une application suppose de porter une
   session jusqu'aux outils de découverte. Les outils qui ne déclarent pas de paramètre d'en-tête ou
   de cookie explorent en anonyme et ne voient donc que la surface publique.

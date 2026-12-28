@@ -322,11 +322,23 @@ value **and the setting it came from**, plus an `engine.run_rate` ledger entry. 
 **observed** rate and the imposed seconds of waiting, also exposed in `Engine.coverage()['run_rate']`.
 An invisible brake is worse than an absent brake: the operator would conclude that forge is slow.
 
-**Honest scope**: the ceiling bounds what goes through the oracles' HTTP chokepoint
-(`Oracle._http`) — the **43 native modules** derived from `Oracle` (MEASURED on 2026-11-24, out of 69
-native kinds: `python3 -c "import forge.modules; from forge.modules.registry import REGISTRY; from forge.modules.oracle import Oracle; print(sum(issubclass(c, Oracle) for c in REGISTRY.values()))"`). A **subprocess** (nuclei, feroxbuster, naabu…) does not
-go through it; its rate is throttled by **its own flag**, that is, by `rate_explicit` (§2bis).
-To *really throttle everything*: `"rate_explicit": true` — which arms both at once.
+**Honest scope**: the ceiling acts in two ways.
+
+- **The 43 native modules** derived from `Oracle` share a single bucket, at the `Oracle._http`
+  chokepoint: it is their **total** rate that stays under `N`. (MEASURED on 2026-11-24, out of 69 native
+  kinds: `python3 -c "import forge.modules; from forge.modules.registry import REGISTRY; from forge.modules.oracle import Oracle; print(sum(issubclass(c, Oracle) for c in REGISTRY.values()))"`.)
+- **The HTTP tools aimed at the target** (`nuclei`, `httpx`, `ffuf`, `feroxbuster`, `katana`, `sqlmap`,
+  `wfuzz`, `dalfox`, `wpscan`) receive the tighter of `rate` and the ceiling, through their own flag.
+  Each is bounded **separately**: two tools fired together add up their rates. A flag in req/s is an
+  integer, so its floor is 1 req/s even under a lower ceiling. `sqlmap`'s delay applies per thread:
+  `threads: 4` multiplies its rate accordingly.
+
+**What escapes the ceiling is named.** Port scanners (`naabu`, `nmap`) keep their `rate_explicit` opt-in,
+and some tools have no rate setting at all (`nikto`, `whatweb`, `wafw00f`, `testssl`, ZAP, Burp's
+scanner). On the first shot of each, the run writes a `[DÉBIT RUN]` line and an
+`engine.run_rate_uncapped` ledger entry; the list is in `Engine.coverage()['run_rate']['uncapped_tools']`.
+`dnsx` and `subfinder` query resolvers and public sources, not the target: they follow `rate` and are not
+concerned.
 
 ---
 
