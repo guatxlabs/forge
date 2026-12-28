@@ -236,10 +236,20 @@ class TestPathTraversalOracle(unittest.TestCase):
         restore = _patch(PathTraversal, _boom)
         try:
             f = PathTraversal().fire(Action("path.traversal", self.TGT,
-                                            params={"param": "file", "in_scope": ["app.test"]}))  # pas de marker
+                                            params={"in_scope": ["app.test"]}))     # pas de paramètre
         finally:
             restore()
         self.assertEqual(f[0].severity, "INFO")
+        self.assertIn("non testé", f[0].title)
+
+    def test_without_marker_nor_usable_public_file_is_skip(self):
+        restore = _patch(PathTraversal, lambda *_a, **_k: (200, "<html>rien</html>"))
+        try:
+            f = PathTraversal().fire(Action("path.traversal", self.TGT,
+                                            params={"param": "file", "in_scope": ["app.test"]}))
+        finally:
+            restore()
+        self.assertEqual(f[0].status, "skipped")
         self.assertIn("non testé", f[0].title)
 
 

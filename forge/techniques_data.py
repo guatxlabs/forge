@@ -718,6 +718,33 @@ def sets_password(names):
     return sum(bool(_PASSWORD_FIELD.search(str(n))) for n in names) >= 2
 
 
+_CURRENT_PASSWORD = re.compile(r"current|old|actuel|ancien|exist", re.I)
+_TOKEN_FIELD = re.compile(r"token|csrf|xsrf|nonce|authenticity", re.I)
+_FILE_PARAM = re.compile(r"(?:^|[_-])(?:file|filename|path|page|template|tpl|doc|document|include|inc|dir|folder)$", re.I)
+_FILE_VALUE = re.compile(r"\.[a-z][a-z0-9]{0,4}$", re.I)
+
+
+def carries_token(fields):
+    """True si un champ du formulaire ressemble à un jeton : son nom, ou une longue valeur préremplie. Pur."""
+    return any(_TOKEN_FIELD.search(str(nom)) or (inj and re.fullmatch(r"[\w+/=.-]{16,}", str(val or "")))
+               for nom, val, inj in fields)
+
+
+def changes_own_password(fields):
+    """True si le formulaire change le mot de passe du compte connecté sans redemander l'ancien. Une
+    inscription demande aussi un identifiant : elle n'est pas une action du compte connecté. Pur."""
+    names = [str(nom) for nom, _val, inj in fields if inj]
+    others = [n for n in names if not _PASSWORD_FIELD.search(n) and not _TOKEN_FIELD.search(n)]
+    return (sets_password(names) and not others
+            and not any(_PASSWORD_FIELD.search(n) and _CURRENT_PASSWORD.search(n) for n in names))
+
+
+def names_file(param, value=""):
+    """True si ce paramètre semble désigner un fichier, par son nom ou par sa valeur. Pur."""
+    value = str(value or "")
+    return "://" not in value and bool(_FILE_PARAM.search(str(param)) or _FILE_VALUE.search(value))
+
+
 def parse_form_title(title):
     """`(method, [(nom, valeur, injectable), …])` ou None. Pur, ne lève jamais."""
     text = str(title or "")

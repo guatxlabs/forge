@@ -55,7 +55,7 @@ SESSION_SECRET = "S3SSION-xssexec-7f3a91"      # jeton témoin cherché dans TOU
 
 # Les trois littéraux que la charge fait concaténer : 'forgexec' + 6 hex + 6 hex (quotes ' ou ").
 _ASSEMBLE_RX = re.compile(
-    r"""(['"])forgexec\1\s*\+\s*(['"])([0-9a-f]{6})\2\s*\+\s*(['"])([0-9a-f]{6})\4""")
+    r"""(['"])forgexec\1\.concat\((['"])([0-9a-f]{6})\2,(['"])([0-9a-f]{6})\4\)""")
 
 
 def _simulate_js(payload):

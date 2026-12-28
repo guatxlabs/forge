@@ -47,6 +47,7 @@ from .oracle import Oracle, ScopeGuardedOracle
 from .registry import register
 from ..roe import Scope
 from .. import browser_client as bc
+from ..browser_client import PAGE_LOCK
 from .. import clearance as _clearance
 from .. import session as _session
 from .. import techniques
@@ -398,6 +399,21 @@ _CRITICAL_HINTS = (
 )
 
 
+_TEXT_OR_TAG = re.compile(r"<script\b.*?</script\s*>|<[^>]+>", re.I | re.S)
+_URL_IN_TAG = re.compile(r"""[^\s"'<>]*/[^\s"'<>]*""")
+
+
+def _token_markup(body):
+    """Ce qui, dans une page, peut porter un jeton : balises et scripts, SANS le texte affiché ni les adresses.
+    Un lien vers `/csrf/` ou un titre qui en parle n'est pas une protection. Une réponse sans balise (JSON)
+    est rendue telle quelle. Pur."""
+    parts = _TEXT_OR_TAG.findall(body or "")
+    if not parts:
+        return body or ""
+    return "\n".join(p if p[:7].lower() == "<script" else _URL_IN_TAG.sub(" ", p.replace("/>", " >"))
+                     for p in parts)
+
+
 @register("csrf.state_change")
 class CsrfStateChange(ClientFlowOracle):
     kind = "csrf.state_change"
@@ -451,6 +467,22 @@ class CsrfStateChange(ClientFlowOracle):
         return absent, (f"cookie(s) de session [{names}] SANS SameSite=Lax/Strict" if absent
                         else f"cookie(s) de session [{names}] protégé(s) par SameSite")
 
+    def _fresh_session_cookies(self, probe, headers):
+        """Set-Cookie du cookie de session, obtenus en redemandant la page SANS session. Une session déjà
+        ouverte ne reçoit plus de Set-Cookie : ses attributs ne se lisent que sur une session neuve. Seuls
+        les noms que porte la session gouvernée comptent. Rien sans session gouvernée."""
+        store = _session.current()
+        governed = store.headers_for(probe) if store is not None else {}
+        raw = next((v for k, v in governed.items() if str(k).lower() == "cookie"), "")
+        names = {part.split("=", 1)[0].strip().lower() for part in str(raw).split(";") if "=" in part}
+        if not names:
+            return []
+        bare = {k: v for k, v in headers.items() if str(k).lower() not in ("cookie", "authorization")}
+        with _session.anonymous_probe():
+            _st, _body, fresh = self._fetch(probe, headers=bare, method="GET", follow_redirects=False)
+        return [("Set-Cookie", v) for v in self._get_all(fresh, "Set-Cookie")
+                if str(v).split("=", 1)[0].strip().lower() in names]
+
     def _csrf_absent(self, body, pairs, action):
         """(bool, raison) — l'anti-CSRF est-il ABSENT ? Affirmation opérateur (params.csrf_present) OU
         absence d'indice de jeton dans le corps/les en-têtes de réponse."""
@@ -459,7 +491,7 @@ class CsrfStateChange(ClientFlowOracle):
             return False, "jeton anti-CSRF présent (params.csrf_present=True)"
         if p is False:
             return True, "anti-CSRF absent (params.csrf_present=False)"
-        low = (body or "").lower()
+        low = _token_markup(body).lower()
         hints = tuple(_CSRF_TOKEN_HINTS) + tuple(str(x).lower() for x in (action.params.get("csrf_field_names") or []))
         in_body = any(h in low for h in hints)
         in_headers = any(("csrf" in str(k).lower() or "xsrf" in str(k).lower()) for k, _ in pairs)
@@ -524,6 +556,8 @@ class CsrfStateChange(ClientFlowOracle):
         blocked = self._challenge_degraded(action, probe, st, body, pairs)
         if blocked is not None:                          # challenge managé : on n'a pas vu l'app -> skipped
             return [blocked]
+        if not action.params.get("set_cookie") and not self._get_all(pairs, "Set-Cookie"):
+            pairs = list(pairs) + self._fresh_session_cookies(probe, headers)
         critical, crit_why = self._is_critical(action)
         ss_absent, ss_why = self._samesite_absent(pairs, action)
         csrf_absent, csrf_why = self._csrf_absent(body, pairs, action)
@@ -588,10 +622,11 @@ class XssStored(ClientFlowOracle):
         en échec suivi d'un `content` qui rend la page précédente — ou la page d'erreur du service —
         produisait un DOM crédible et un verdict fabriqué. Navigation ou lecture non abouties -> `None`,
         et l'appelant s'abstient au lieu de conclure."""
-        gst, _g = bc.goto(url, tab=tab)
-        if not _browser_ok(gst):
-            return None, ""
-        cst, body = bc.content(tab=tab)
+        with PAGE_LOCK:
+            gst, _g = bc.goto(url, tab=tab)
+            if not _browser_ok(gst):
+                return None, ""
+            cst, body = bc.content(tab=tab)
         if isinstance(body, dict):
             dom = body.get("content") or body.get("html") or body.get("body") or ""
         else:

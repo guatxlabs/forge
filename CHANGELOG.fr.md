@@ -11,6 +11,21 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Ajouté — lecture de fichiers, CSRF et XSS exécuté dans le navigateur, en campagne
+
+- `path.traversal` n'exige plus un marqueur posé par l'opérateur. Sans marqueur, il relit par traversée un
+  fichier que le site sert déjà à tous, après avoir vérifié que le même chemin sans `../` ne le rend pas. La
+  campagne le propose sur les paramètres qui désignent un fichier. Une action sans `canary_marker` émet donc
+  des requêtes, là où elle s'abstenait.
+- `csrf.state_change` est proposé sur un formulaire qui change le mot de passe du compte connecté sans
+  redemander l'ancien. Le formulaire n'est jamais soumis. Les attributs du cookie sont lus sur une session
+  neuve, et un lien ou un titre qui parle de CSRF n'est plus pris pour un jeton.
+- `xss.execution` est proposé sur chaque paramètre découvert, et en auto-pentest sur les formulaires POST, dont
+  la page est ensuite rendue. Il exige le service navigateur, sinon il s'abstient. La charge remplace la valeur
+  d'origine, et survit à une page qui décode son adresse avec `decodeURI`.
+- Les actions parallèles ne se disputent plus l'onglet du navigateur : une navigation est tenue jusqu'à la
+  lecture de sa page.
+
 ### Corrigé — une campagne ne se trompe plus elle-même sur un site authentifié
 
 - `rce.probe` ne prouve plus une exécution de commande à partir d'une page qui réaffiche son paramètre. Il

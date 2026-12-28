@@ -11,6 +11,20 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added — file reading, CSRF and browser-executed XSS in a campaign
+
+- `path.traversal` no longer needs a marker planted by the operator. Without one, it reads back through
+  traversal a file that the site already serves to everyone, after checking that the same path without `../`
+  does not return it. The campaign proposes it on parameters that name a file. An action without
+  `canary_marker` therefore sends requests, where it used to abstain.
+- `csrf.state_change` is proposed on a form that changes the password of the logged-in account without asking
+  for the current one. The form is never submitted. The cookie's attributes are read on a fresh session, and a
+  link or a title that mentions CSRF is no longer taken for a token.
+- `xss.execution` is proposed on every discovered parameter, and on POST forms in the auto-pentest, whose page
+  is then rendered. It needs the browser service, otherwise it abstains. The payload replaces the original
+  value, and it survives a page that decodes its address with `decodeURI`.
+- Parallel actions no longer share the browser tab: a navigation is held until its page is read.
+
 ### Fixed — a campaign no longer misleads itself on an authenticated site
 
 - `rce.probe` no longer proves a command execution from a page that only echoes its parameter. It applies the

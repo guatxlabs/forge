@@ -35,8 +35,11 @@ Bâti sur la base `Oracle` (construction Finding + câblage HTTP + curl partagé
 destructive=False : sondes de vérification BÉNIGNES (elles n'exfiltrent rien, ne mutent rien) — gardées
 par le ROE comme toute interaction web (web_allowed).
 """
+import dataclasses
 import hashlib
+import html
 import re
+import urllib.parse
 
 from .oracle import ScopeGuardedOracle
 from .registry import register
@@ -45,6 +48,7 @@ from .toolspec import FlagAllowlistMixin, check_extra_args, safe_value
 from .. import runner
 from .. import techniques
 from .. import resource_profile
+from .. import session as _session
 
 
 class InjectionOracle(ScopeGuardedOracle):
@@ -219,6 +223,42 @@ class PathTraversal(InjectionOracle):
                    "tested. CWE-22.")
     MAX_DEPTH = 8                                         # profondeur max de `../` (borne les requêtes)
 
+    _ASSET_RX = re.compile(r"""<(?:link|script|img)\b[^>]*?\b(?:href|src)\s*=\s*["']?([^"'\s>]+)""", re.I)
+    _PLAIN_LINE = re.compile(r"^[\w :;.,#{}()/*=-]{24,160}$")   # rien qu'un échappement HTML modifierait
+    MAX_ASSETS = 4
+
+    def _public_file(self, action, method):
+        """(chemin, ligne) d'un fichier que le site sert DÉJÀ à un anonyme (feuille de style, script), et dont
+        une ligne ne revient ni sur la page ni quand le paramètre reçoit ce chemin SANS remontée. Le relire par
+        traversée prouve la lecture hors du répertoire prévu sans rien demander de sensible. None sinon.
+
+        Le contrôle « sans remontée » écarte l'application qui sert légitimement ses fichiers statiques, ou qui
+        neutralise les `../` : chez elle, le chemin nu suffit."""
+        param, headers = action.params["param"], dict(action.params.get("headers", {}))
+        _st, page = self._fetch(action.target, headers=headers)
+        origin = urllib.parse.urlsplit(action.target)
+        paths = []
+        for ref in self._ASSET_RX.findall(page or "") + ["/robots.txt"]:
+            url = urllib.parse.urlsplit(urllib.parse.urljoin(action.target, html.unescape(ref)))
+            path = urllib.parse.unquote(url.path)
+            if url.netloc == origin.netloc and path not in paths and path.endswith((".css", ".js", ".txt")):
+                paths.append(path)
+        for path in paths[:self.MAX_ASSETS]:
+            with _session.anonymous_probe():
+                st, body = self._fetch(urllib.parse.urlunsplit(origin._replace(
+                    path=urllib.parse.quote(path), query="", fragment="")), headers={})
+            if st != 200 or "<html" in (body or "").lower():
+                continue
+            line = max((ln.strip() for ln in body.splitlines() if self._PLAIN_LINE.match(ln.strip())),
+                       key=len, default="")
+            if not line or line in (page or ""):
+                continue
+            name = path.lstrip("/")
+            controls = [self._send(action, param, plain, method) for plain in (name, "/" + name)]
+            if all(st is not None and line not in (body or "") for _u, st, body in controls):
+                return name, line
+        return None
+
     def _payloads(self, action):
         """Liste des payloads de traversal à essayer. `params.canary_rel` (chaîne ou liste) prime :
         chemin(s) relatif(s) exact(s) fourni(s) par l'opérateur. Sinon, on génère token×profondeur +
@@ -253,14 +293,22 @@ class PathTraversal(InjectionOracle):
             return [self._scope_refused(action)]
         param = action.params.get("param")
         marker = action.params.get("canary_marker")
+        method = str(action.params.get("method", "GET")).upper()
+        public = None
+        if param and not marker and not action.params.get("read_url"):
+            public = self._public_file(action, method)
+            if public:
+                marker = public[1]
+                action = dataclasses.replace(action, params={**action.params, "canary_name": public[0],
+                                                             "canary_rel": None})
         if not param or not marker:
             return [self.skip(
                 target=action.target, title="Path traversal non testé — config manquante",
                 evidence=("Requiert params.param (paramètre de fichier) et params.canary_marker (marqueur "
                           "unique BÉNIGN attendu dans le canari non sensible). Optionnel : params.canary_name "
-                          "/ params.canary_rel / params.max_depth / params.method."),
+                          "/ params.canary_rel / params.max_depth / params.method. Sans marqueur, l'oracle "
+                          "relit un fichier public du site : aucun ne convenait ici."),
                 poc=self.dry(action))]
-        method = str(action.params.get("method", "GET")).upper()
         # ÉCRITURE vs LECTURE — deux primitifs, deux preuves. Cet oracle prouvait une LECTURE (le
         # canari revient dans la réponse). Or une traversée s'exprime tout aussi souvent en ÉCRITURE :
         # DVGA offre `uploadPaste(filename:"../../x", content:…)`, qui écrit un fichier arbitraire et
@@ -305,13 +353,16 @@ class PathTraversal(InjectionOracle):
         return [self.proof(
             target=where, proven=read,
             title=(("Path traversal CONFIRMÉ — ÉCRITURE hors du répertoire prévu, prouvée par relecture"
-                    if read_url else "Path traversal CONFIRMÉ — lecture d'un canari bénin via traversal")
+                    if read_url else "Path traversal CONFIRMÉ — fichier public du site relu hors du répertoire prévu" if public
+                    else "Path traversal CONFIRMÉ — lecture d'un canari bénin via traversal")
                    if read else
                    ("Path traversal non confirmé — le fichier écrit n'est pas relisible à l'URL déclarée"
                     if read_url else "Path traversal non confirmé — le canari bénin n'est pas revenu")),
             severity=("HIGH" if read else "INFO"),
-            evidence=(f"primitif={mode} ; canari bénin={read} (marqueur bénin fourni par l'opérateur ; "
-                      f"aucun fichier système ciblé)"
+            evidence=(f"primitif={mode} ; canari bénin={read} "
+                      + (f"(ligne de /{public[0]}, que le site sert déjà à tous ; ce chemin sans remontée ne la "
+                         f"rend pas ; aucun fichier système ciblé)" if public else
+                         "(marqueur bénin fourni par l'opérateur ; aucun fichier système ciblé)")
                       + (f" ; relecture={read_url}" if read_url else "")
                       + (f" ; payload={matched}" if read else "")),
             poc=(f"# {self._curl(where, dict(action.params.get('headers', {})), method)}\n"

@@ -94,7 +94,8 @@ class PostForms(unittest.TestCase):
         new = [("password_new", "", True), ("password_conf", "", True), ("Change", "Change", False)]
         login = [("username", "", True), ("password", "", True)]
         for method in ("GET", "POST"):
-            self.assertEqual(self._chain(AutoPentestBrain, FORM, method, new), [])
+            kinds = [a.kind for a in self._chain(AutoPentestBrain, FORM, method, new)]
+            self.assertEqual(kinds, ["csrf.state_change"])          # il lit la page, sans rien soumettre
             self.assertTrue(self._chain(AutoPentestBrain, FORM, method, login))
 
 

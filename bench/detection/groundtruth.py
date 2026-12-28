@@ -34,6 +34,9 @@ class GroundTruth:
     proof: str = ""
     banned: bool = False
     note: str = ""
+    #: Autres oracles dont une preuve SUR CETTE PAGE établit la même faille. Une charge exécutée dans un
+    #: navigateur prouve davantage que le reflet que juge l'oracle de référence.
+    also: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -118,10 +121,12 @@ DVWA = [
                 proof="curl '…/fi/?page=/etc/passwd' -> « root:x:0:0:root »"),
     GroundTruth("dvwa", "xss_reflected", "xss.reflected",
                 "/vulnerabilities/xss_r/?name=forge", _DVWA_SRC, param="name",
-                proof="curl '…/xss_r/?name=FORGEMARK<b>x</b>' -> réfléchi NON échappé dans <pre>"),
+                proof="curl '…/xss_r/?name=FORGEMARK<b>x</b>' -> réfléchi NON échappé dans <pre>",
+                also=("xss.execution",)),
     GroundTruth("dvwa", "xss_stored", "xss.stored",
                 "/vulnerabilities/xss_s/", _DVWA_SRC, method="POST", param="mtxMessage",
-                proof="POST txtName/mtxMessage puis GET de la même page -> message rendu brut"),
+                proof="POST txtName/mtxMessage puis GET de la même page -> message rendu brut",
+                also=("xss.execution",)),
     GroundTruth("dvwa", "xss_dom", "xss.execution",
                 "/vulnerabilities/xss_d/?default=English", _DVWA_SRC, param="default",
                 proof="sink DOM côté client — exige un rendu navigateur",

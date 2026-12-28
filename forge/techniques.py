@@ -50,6 +50,7 @@ from .techniques_data import (  # noqa: F401  (ré-export : chemins d'import pub
     DISCOVERY_SERVICE_MARKER,
     DISCOVERY_GRAPHQL_ARG_MARKER, graphql_arg_title, parse_graphql_arg_title,
     DISCOVERY_FORM_MARKER, form_title, parse_form_title, flips_setting, sets_password,
+    carries_token, changes_own_password, names_file,
     PROFILES, _PHASE_RANK, PROFILE_NAMES,
 )
 from .challenge import (  # noqa: F401  (ré-export : `techniques.looks_like_challenge` stable)

@@ -13,7 +13,7 @@ Un ≥ MEDIUM non vérifié est rapporté comme NON VÉRIFIÉ, jamais comme corr
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from . import groundtruth as gt
@@ -89,11 +89,14 @@ def score_app(app: str, findings: list, partial=False) -> AppScore:
 
     s = AppScore(app=app, total_findings=len(findings), partial=partial)
 
+    # Un oracle qui sert plusieurs classes ne prouve que celle de la page où sa preuve a eu lieu.
+    uses = Counter(kind for g in gt.for_app(app) for kind in (g.oracle, *g.also))
     for g in gt.for_app(app):
         row = ClassRow(vuln_class=g.vuln_class, oracle=g.oracle,
                        banned=g.banned, unclaimed=(g.oracle is None))
         if g.oracle:
-            cands = by_kind.get(g.oracle, [])
+            cands = [f for kind in (g.oracle, *g.also) for f in by_kind.get(kind, [])
+                     if uses[kind] == 1 or g.endpoint.split("?", 1)[0] in str(f.get("target", ""))]
             proven = [f for f in cands if f.get("status") in PROOF_STATUS]
             if proven:
                 row.found = True

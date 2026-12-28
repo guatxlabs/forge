@@ -26,7 +26,7 @@ CE QUI SÉPARE UNE PREUVE D'UN BRUIT — les trois propriétés qui font la vale
         a. le témoin est LU DANS LE DOM VIVANT (`/evaluate` -> `getAttribute`), pas dans le corps
            HTTP : ce qui est mesuré est un EFFET, pas une présence de texte ;
         b. le témoin `forgexec<12 hex>` n'apparaît JAMAIS EN ENTIER dans la charge envoyée : la
-           charge le fait ASSEMBLER à l'exécution par concaténation (`'forgexec'+'a1b2c3'+'d4e5f6'`).
+           charge le fait ASSEMBLER à l'exécution (`'forgexec'.concat('a1b2c3','d4e5f6')`).
            Donc une page qui RÉFLÉCHIT la charge — brute ou échappée — ne peut PAS produire le témoin.
            Ce verrou tient même si un futur lecteur dégradait la détection en simple `in dom`.
       Conséquence testée : un reflet BRUT en contexte `<script>` (que `xss.reflected` promeut, à
@@ -71,6 +71,7 @@ import urllib.parse
 from .clientflow import ClientFlowOracle
 from .registry import register
 from .. import browser_client as bc
+from ..browser_client import PAGE_LOCK
 from .. import techniques
 
 # --- Le témoin d'EXÉCUTION -------------------------------------------------------------------------
@@ -94,7 +95,7 @@ def _beacon_js(beacon, quote=_SQ, root="document"):
     body = beacon[len(_BEACON_PREFIX):]
     a, b, q = body[:6], body[6:], quote
     return ("{root}.documentElement.setAttribute({q}{attr}{q},"
-            "{q}{pre}{q}+{q}{a}{q}+{q}{b}{q})").format(
+            "{q}{pre}{q}.concat({q}{a}{q},{q}{b}{q}))").format(
                 root=root, q=q, attr=_EXEC_ATTR, pre=_BEACON_PREFIX, a=a, b=b)
 
 
@@ -213,7 +214,7 @@ class XssExecution(ClientFlowOracle):
         return bc.health()
 
     @staticmethod
-    def _browser_probe(url, tab=bc.DEFAULT_TAB):
+    def _browser_probe(url, tab=bc.DEFAULT_TAB, wait=None):
         """Seam (patchable) — charge `url` dans un DOCUMENT NEUF puis LIT LE TÉMOIN D'EXÉCUTION.
 
         Le passage par `about:blank` AVANT chaque sonde n'est pas cosmétique, il est NÉCESSAIRE :
@@ -232,13 +233,14 @@ class XssExecution(ClientFlowOracle):
             car le témoin ne peut y apparaître que s'il a été ASSEMBLÉ à l'exécution).
         La session authentifiée SECRÈTE vit DANS le service : on n'en lit rien et le DOM ne sort
         jamais de cette fonction (l'appelant n'en tire qu'un booléen)."""
-        bc.goto("about:blank", tab=tab, wait=0)      # document NEUF (cf. docstring : ni same-document,
-        gst, _g = bc.goto(url, tab=tab)              # ni témoin périmé)
-        if not _ok(gst):
-            return False, None, ""
-        est, resp = bc.evaluate(_PROBE_JS, tab=tab)
-        value = _result_of(resp) if _ok(est) else None
-        cst, content = bc.content(tab=tab)
+        with PAGE_LOCK:
+            bc.goto("about:blank", tab=tab, wait=0)      # document NEUF (cf. docstring : ni same-document,
+            gst, _g = bc.goto(url, tab=tab, **({} if wait is None else {"wait": wait}))  # ni témoin périmé)
+            if not _ok(gst):
+                return False, None, ""
+            est, resp = bc.evaluate(_PROBE_JS, tab=tab)
+            value = _result_of(resp) if _ok(est) else None
+            cst, content = bc.content(tab=tab)
         dom = _dom_of(content) if _ok(cst) else ""
         return (_ok(est) or bool(dom)), value, dom
 
@@ -247,7 +249,8 @@ class XssExecution(ClientFlowOracle):
         """Best-effort : ne LAISSE PAS la page injectée chargée dans le navigateur gouverné après la
         sonde (hygiène : ni charge résiduelle, ni témoin périmé pour un run ultérieur). Jamais fatal."""
         try:
-            bc.goto("about:blank", tab=tab, wait=0)
+            with PAGE_LOCK:
+                bc.goto("about:blank", tab=tab, wait=0)
         except Exception:            # noqa: BLE001
             pass
 
@@ -283,11 +286,27 @@ class XssExecution(ClientFlowOracle):
         utilise massivement `decodeURIComponent`, qui laisse le `+` LITTÉRAL : la charge arrivait
         corrompue (`<img+src=…>` — un nom de balise inexistant, aucun gestionnaire déclenché) et la
         sonde rendait un FAUX NÉGATIF. Constaté contre un navigateur réel. `%20` est décodé
-        correctement par decodeURIComponent, URLSearchParams ET tout serveur."""
-        enc = param + "=" + urllib.parse.quote(payload, safe="")
+        correctement par decodeURIComponent, URLSearchParams ET tout serveur.
+
+        `/`, `:`, `,` et `=` partent EN CLAIR, comme une query le permet : `decodeURI`, que des pages emploient
+        aussi, ne les décode pas. Pour la même raison la charge évite `+`, qu'un serveur lit comme une espace."""
+        enc = param + "=" + urllib.parse.quote(payload, safe="/:,=")
         if fragment:
             return base.split("#", 1)[0] + "#" + enc
-        return base + ("&" if "?" in base else "?") + enc
+        # La valeur d'origine est REMPLACÉE : un doublon laisserait lire la première, sans la charge.
+        # Une application monopage route dans le fragment (`/#/search?q=`) : sa query est là, pas avant.
+        front, mark, route = base.partition("#")
+        routed = route.startswith("/")
+        head, _, query = (route if routed else front).partition("?")
+        pairs = [p for p in query.split("&") if p]
+        same = [i for i, p in enumerate(pairs) if urllib.parse.unquote_plus(p.split("=", 1)[0]) == param]
+        if same:
+            pairs[same[0]] = enc
+            pairs = [p for i, p in enumerate(pairs) if i not in same[1:]]
+        else:
+            pairs.append(enc)
+        injected = head + "?" + "&".join(pairs)
+        return front + mark + injected if routed else injected + mark + route
 
     def _persist(self, action, store_url, param, payload):
         """Persiste la charge dans le PROPRE champ de l'opérateur (compte-opérateur, non destructif).
@@ -384,7 +403,8 @@ class XssExecution(ClientFlowOracle):
                 url = self._inject_url(view_url, param, payload, fragment=bool(params.get("fragment")))
             last_url = url
             attempted.append(name)
-            abouti, value, dom = self._browser_probe(url, tab=tab)
+            slow = {} if params.get("wait") is None else {"wait": params["wait"]}
+            abouti, value, dom = self._browser_probe(url, tab=tab, **slow)
             if not abouti:
                 continue                     # sonde non aboutie : on n'en tire AUCUNE conclusion
             probed.append(name)

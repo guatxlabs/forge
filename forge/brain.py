@@ -631,7 +631,19 @@ class HeuristicBrain(Brain):
                 continue
             method, champs = parsed
             endpoint = f.get("target")
-            if not endpoint or techniques.sets_password(nom for nom, _val, _inj in champs):
+            if not endpoint:
+                continue
+            if techniques.sets_password(nom for nom, _val, _inj in champs):
+                # Jamais rejoué : seul l'oracle CSRF le regarde, et il ne fait que lire la page. Identifiant
+                # propre : le balayage a pu tirer l'oracle sur cette page avant que le formulaire soit lu.
+                if techniques.changes_own_password(champs):
+                    page = _urlunsplit(_urlsplit(str(endpoint))._replace(query="", fragment=""))
+                    params = {"critical": True, "action": "password_change"}
+                    if techniques.carries_token(champs):
+                        params["csrf_present"] = True
+                    out.append(_action("csrf.state_change", page, value=0.6, confidence=0.4, cost=1,
+                                       params=params, id=f"csrf.state_change:{page}#form",
+                                       desc="CSRF sur un formulaire de mot de passe (chaîné, jamais soumis)"))
                 continue
             vus += 1
             query = _urlencode([(nom, val) for nom, val, _inj in champs])
@@ -701,7 +713,29 @@ class HeuristicBrain(Brain):
                 out.append(_action(kind, endpoint, value=v, confidence=c, cost=cost, params=dict(inj),
                                    id=aid,
                                    desc=f"{label} à preuve sur endpoint découvert (param={param}, chaîné)"))
+            suffix = "" if i == 0 else f"#{param}"
+            if techniques.names_file(param, value):
+                out.append(_action("path.traversal", endpoint, value=0.7, confidence=0.3, cost=2,
+                                   params=dict(inj), id=f"path.traversal:{endpoint}{suffix}",
+                                   desc=f"lecture de fichier sur endpoint découvert (param={param}, chaîné)"))
+            # Coût élevé : l'onglet est unique, les oracles qui se passent de navigateur vont d'abord.
+            out.append(_action("xss.execution", endpoint, value=0.6, confidence=0.3, cost=5,
+                               params=self._xss_execution_params(endpoint, param, method),
+                               id=f"xss.execution:{endpoint}{suffix}",
+                               desc=f"XSS exécuté dans le navigateur (param={param}, chaîné)"))
         return out
+
+    #: Une navigation par vecteur : le chaînage garde les contextes HTML. Un reflet dans un littéral JS est
+    #: déjà prouvé sans navigateur par `xss.reflected`.
+    XSS_CHAINED = {"vectors": ("html_script", "img_onerror", "attr_breakout"), "wait": 1}
+
+    def _xss_execution_params(self, endpoint, param, method):
+        """Un formulaire POST est soumis, puis sa page est rendue : c'est là qu'une charge stockée s'exécute."""
+        params = {"param": param, "vectors": list(self.XSS_CHAINED["vectors"]), "wait": self.XSS_CHAINED["wait"]}
+        if method:
+            page = _urlunsplit(_urlsplit(str(endpoint))._replace(query="", fragment=""))
+            params.update(store_url=endpoint, store_method=method, view_url=page)
+        return params
 
     @staticmethod
     def _query_params(url):

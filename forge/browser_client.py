@@ -10,12 +10,17 @@ URL via env FORGE_BROWSER_URL (défaut http://localhost:8080). Timeouts courts. 
 """
 import json
 import os
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 
 DEFAULT_URL = "http://localhost:8080"
 DEFAULT_TAB = "forge"  # source de vérité unique du tab par défaut (réutilisé par modules.evasion)
+
+
+#: Une vague tire en parallèle, un onglet n'affiche qu'une page. À tenir de la navigation à la lecture.
+PAGE_LOCK = threading.RLock()
 
 
 def base_url():
