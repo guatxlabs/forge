@@ -28,6 +28,7 @@ import sys
 import unittest
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -95,9 +96,11 @@ class TestReconReachesThroughClearance(unittest.TestCase):
     def setUp(self):
         self.edge = _Edge()
         self.store = _cleared_store()
-        p = patch.object(urllib.request, "urlopen", self.edge)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (patch.object(urllib.request, "urlopen", self.edge),
+                  patch.object(PassiveSurface, "_session_opener",
+                               staticmethod(lambda: SimpleNamespace(open=self.edge)))):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_recon_and_oracles_reach_the_same_content(self):
         """LA mesure : les deux chokepoints doivent voir le MÊME site. C'est l'asymétrie qui était

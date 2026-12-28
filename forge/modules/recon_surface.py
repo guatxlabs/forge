@@ -118,24 +118,46 @@ class _PinnedFollowRedirect(urllib.request.HTTPRedirectHandler):
         (fenêtre de DNS-rebinding). On résout le nouvel hôte sous les MÊMES règles fail-closed que le
         ROE (`Scope.safe_pinned_ip` : privé/out_scope/timeout/inconnu => None) et on l'ÉPINGLE
         (`pin.bind`) -> le follow se connecte PAR-IP. `None` (ou aucun scope gouverné lié) => on NE
-        SUIT PAS (retour None -> la 3xx remonte telle quelle, aucun 2e connect). AUCUN secret n'est
-        re-posté par recon (le GET passif n'émet pas de matériel de session cross-host).
-      - hors contexte de pin gouverné (défensif — l'opener n'est câblé QUE sous pin) : suivi urllib
-        NORMAL, byte-identique.
+        SUIT PAS (retour None -> la 3xx remonte telle quelle, aucun 2e connect).
+      - saut CROSS-HOST d'un hôte in-scope vers un hôte HORS PÉRIMÈTRE : JAMAIS suivi, pin ou pas
+        (même règle que `oracle._redirect_target`). `safe_pinned_ip` ne vérifie que l'IP, pas le nom.
+      - saut CROSS-HOST vers un autre hôte in-scope : le matériel de session de l'hôte de départ est
+        RETIRÉ (urllib recopie sinon tous les en-têtes), puis celui du nouvel hôte est posé.
 
     Ne duplique AUCUNE logique de résolution : réutilise `Scope.safe_pinned_ip` + `pin.bind`/`ip_for`
     (source unique, comme l'oracle). Ne lève jamais dans son propre code (fail-safe)."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: N802
-        if _pin.current() is not None and Scope._host(newurl) != Scope._host(req.full_url):
+        cross_host = Scope._host(newurl) != Scope._host(req.full_url)
+        store = _session.current()
+        scope = getattr(store, "scope", None) if store is not None else None
+        if (cross_host and scope is not None and scope.is_in_scope(req.full_url)
+                and not scope.is_in_scope(newurl)):
+            return None                                      # sortie du périmètre : la 3xx remonte
+        if _pin.current() is not None and cross_host:
             if _pin.ip_for(newurl) is None:                  # hôte dérivé pas encore épinglé
-                store = _session.current()
-                scope = getattr(store, "scope", None) if store is not None else None
                 safe_ip = scope.safe_pinned_ip(newurl) if scope is not None else None
                 if safe_ip is None:
                     return None                              # fail-closed : ne pas suivre (la 3xx remonte)
                 _pin.bind(newurl, safe_ip)                   # épingle -> le follow connecte PAR-IP
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        nxt = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if nxt is not None and cross_host:
+            self._swap_session(nxt, req.full_url, store)
+        return nxt
+
+    @staticmethod
+    def _swap_session(req, from_url, store):
+        """Remplace, sur la requête du saut `req`, le matériel de session de l'hôte `from_url` par celui
+        de l'hôte de destination (scope-guardé par le store). `Cookie` et `Authorization` partent
+        toujours, même fournis par l'appelant : ils n'ont de sens que pour l'hôte de départ."""
+        own = store.headers_for(from_url) if store is not None else {}
+        for name in ("Cookie", "Authorization", *own):
+            req.remove_header(str(name).capitalize())        # urllib indexe ses en-têtes en `Capitalized`
+        for name, value in (store.headers_for(req.full_url) if store is not None else {}).items():
+            if not req.has_header(str(name).capitalize()):
+                req.add_header(name, value)
+        if not req.has_header("User-agent"):
+            req.add_header("User-Agent", "forge-surface")
 
 
 class PassiveSurface(ScopeGuardMixin, Module):
@@ -205,8 +227,9 @@ class PassiveSurface(ScopeGuardMixin, Module):
         # EN DERNIER : il ne s'applique que si NI l'appelant NI la session n'ont fourni d'UA.
         req_headers = dict(headers or {})
         store = _session.current()
-        if store is not None:                            # scope-guard PAR-URL : {} si url hors-scope
-            for k, v in store.headers_for(url).items():
+        governed = store.headers_for(url) if store is not None else {}
+        if governed:                                     # scope-guard PAR-URL : {} si url hors-scope
+            for k, v in governed.items():
                 req_headers.setdefault(k, v)             # les en-têtes explicites de l'appelant priment
         # Défaut de politesse EN DERNIER RECOURS. Hors-scope, `headers_for` rend {} (scope-guard INTACT) :
         # la requête part avec ce seul UA et AUCUN matériel — le cookie de clearance ne peut physiquement
@@ -218,8 +241,11 @@ class PassiveSurface(ScopeGuardMixin, Module):
         # saut de redirection vers le MÊME hôte reste épinglé. Un saut CROSS-HOST est gaté fail-closed par
         # `_PinnedFollowRedirect` (câblé dans l'opener) : résolu via `Scope.safe_pinned_ip` + épinglé, ou NON
         # suivi — fermant le résidu de re-résolution du suivi auto d'urllib (miroir d'Oracle._http).
+        # Sans pin mais AVEC du matériel de session, le même suivi gaté s'applique : `urlopen` recopierait
+        # le cookie vers l'hôte de destination, périmètre ou pas.
         opener = (_pin.build_pinned_opener(extra_handlers=(_PinnedFollowRedirect,))
-                  if _pin.ip_for(url) else None)
+                  if _pin.ip_for(url) else
+                  PassiveSurface._session_opener() if governed else None)
         # DÉBIT — cette voie NE PASSE PAS par `Oracle._http`, le chokepoint qui honore les deux étages
         # de débit : toute la recon de surface (js_endpoints, tech, urls, subdomains…) y échappait.
         # Même trou que celui mesuré dans `httpflow` (10 requêtes en 5 ms sous un plafond de 5 req/s),
@@ -255,6 +281,11 @@ class PassiveSurface(ScopeGuardMixin, Module):
             return e.code, "", hdrs
         except Exception:                                   # noqa: BLE001  (transport hostile)
             return None, "", {}
+
+    @staticmethod
+    def _session_opener():
+        """Opener d'une requête NON épinglée qui porte la session (seam monkeypatché par les tests)."""
+        return urllib.request.build_opener(_PinnedFollowRedirect)
 
     @staticmethod
     def _url(target):

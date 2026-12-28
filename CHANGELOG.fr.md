@@ -11,6 +11,14 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Sécurité — une redirection n'emporte plus la session hors du périmètre
+
+La recon de surface suit les redirections, et le cookie comme les en-têtes de session étaient recopiés à
+chaque saut. Un hôte du périmètre qui redirigeait vers un tiers lui remettait donc la session. Un saut d'un
+hôte du périmètre vers un hôte hors périmètre n'est plus suivi ; entre deux hôtes du périmètre, chacun ne
+reçoit que sa propre session. Les oracles à preuve n'étaient pas touchés : ils contrôlaient déjà le
+périmètre à chaque saut.
+
 ### Modifié (rupture) — `enterprise` quitte les clés de réglage, le champ `whoami` et le code d'erreur 403
 
 Les clés par base `enterprise.tenancy`, `.sso`, `.scim`, `.compliance` et `.superadmin` deviennent

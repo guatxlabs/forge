@@ -11,6 +11,13 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security — a redirect no longer takes the session out of the scope
+
+Surface recon follows redirects, and the session cookie and headers were copied to every hop. An in-scope
+host redirecting to a third party therefore handed it the session. A hop from an in-scope host to an
+out-of-scope host is no longer followed; between two in-scope hosts, each host only receives its own
+session. The proof oracles were not affected: they already checked the scope on every hop.
+
 ### Changed (breaking) — `enterprise` leaves the settings keys, the `whoami` field and the 403 error code
 
 The per-database keys `enterprise.tenancy`, `.sso`, `.scim`, `.compliance` and `.superadmin` become

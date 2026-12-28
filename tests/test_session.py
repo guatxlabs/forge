@@ -12,6 +12,7 @@ Plus : les modules d'évasion (evasion.*) sont désormais PLANNER-SELECTABLE pou
 
 Hermétique : on monkeypatch `urllib.request.urlopen` (capture des en-têtes de requête, zéro réseau)
 et les seams des modules — AUCUN I/O réel."""
+import contextlib
 import json
 import sys
 import tempfile
@@ -19,6 +20,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -51,6 +53,15 @@ class _Capture:
     def __call__(self, req, timeout=None, *a, **k):
         self.by_url[req.full_url] = " ".join(str(v) for v in req.headers.values())
         raise urllib.error.URLError("captured (no network in test)")
+
+    def patched(self):
+        """Pose cette capture sur les deux ouvertures non épinglées de la recon : `urlopen` (requête
+        anonyme) et l'opener gaté des requêtes qui portent la session."""
+        ctx = contextlib.ExitStack()
+        ctx.enter_context(patch("urllib.request.urlopen", self))
+        ctx.enter_context(patch.object(PassiveSurface, "_session_opener",
+                                       staticmethod(lambda: SimpleNamespace(open=self))))
+        return ctx
 
     def values_for(self, url):
         return self.by_url.get(url, "")
@@ -184,7 +195,7 @@ class TestReconHttpInjection(unittest.TestCase):
         scope = Scope({"in_scope": ["app.test"], "out_scope": ["cdn.evil.test"]})
         store = SessionStore(scope, default={"bearer": SECRET})
         cap = _Capture()
-        with patch("urllib.request.urlopen", cap), sessionmod.using(store):
+        with cap.patched(), sessionmod.using(store):
             PassiveSurface._http_get("https://app.test/")            # in-scope
             PassiveSurface._http_get("https://cdn.evil.test/asset.js")  # hors-scope (asset dérivé)
         self.assertIn(SECRET, cap.values_for("https://app.test/"))
@@ -192,7 +203,7 @@ class TestReconHttpInjection(unittest.TestCase):
 
     def test_noop_without_store_keeps_default_ua(self):
         cap = _Capture()
-        with patch("urllib.request.urlopen", cap):
+        with cap.patched():
             PassiveSurface._http_get("https://app.test/")
         self.assertIn("forge-surface", cap.values_for("https://app.test/"))
         self.assertNotIn(SECRET, cap.values_for("https://app.test/"))
@@ -217,7 +228,7 @@ class TestEngineBindsAndRedacts(unittest.TestCase):
             act = Action("recon.waf", "app.test")
             eng.approve(act.id, "test")
             cap = _Capture()
-            with patch("urllib.request.urlopen", cap):
+            with cap.patched():
                 res = eng.execute(act)                    # FIRE -> recon.waf -> _http_get(app.test)
             self.assertEqual(res["verdict"], "FIRE")
             # (1) la session a bien été attachée à la requête in-scope pendant le fire
@@ -237,7 +248,7 @@ class TestEngineBindsAndRedacts(unittest.TestCase):
             act = Action("recon.waf", "evil.test")
             eng.approve(act.id, "test")
             cap = _Capture()
-            with patch("urllib.request.urlopen", cap):
+            with cap.patched():
                 res = eng.execute(act)                    # VETO -> le module ne fire jamais
             self.assertEqual(res["verdict"], "VETO")
             self.assertFalse(cap.saw("https://evil.test"))   # aucune requête émise du tout
@@ -249,7 +260,7 @@ class TestEngineBindsAndRedacts(unittest.TestCase):
             eng.arm("test")
             act = Action("recon.waf", "app.test")
             eng.approve(act.id, "test")
-            with patch("urllib.request.urlopen", _Capture()):
+            with _Capture().patched():
                 eng.execute(act)
             self.assertIsNone(sessionmod.current())
 
