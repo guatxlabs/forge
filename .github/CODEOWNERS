@@ -87,6 +87,7 @@
 # ---- Runs / HA / process — GARDÉ (spawn, killpg, réconciliation : effets de bord OS) ------
 /console/src/runs/                      @guatxlabs
 /console/src/runs_proc.rs               @guatxlabs
+/console/src/runs_proc/                 @guatxlabs
 /console/src/runs_ha.rs                 @guatxlabs
 /console/src/ha/                        @guatxlabs
 /console/src/boot.rs                    @guatxlabs
