@@ -359,6 +359,11 @@ use crate::testutil::*;
         // binaire interpréteur (bash) -> 400 (réintroduirait le shell).
         let mut s = simple_toolspec(); s["binary"] = json!("bash"); s["argv_template"] = json!(["-c", "id"]);
         assert!(crate::tools::validate_toolspec(&s).is_err(), "bash refusé");
+        // le même interpréteur sous un nom versionné n'est pas un autre outil.
+        for bin in ["/usr/bin/perl5.36", "php8.2", "lua-5.4"] {
+            let mut s = simple_toolspec(); s["binary"] = json!(bin);
+            assert!(crate::tools::validate_toolspec(&s).is_err(), "{bin} refusé");
+        }
         // drapeau d'exfil dans argv (-o output) -> 400.
         let mut s = simple_toolspec(); s["argv_template"] = json!(["-o", "out.txt", "{target}"]);
         assert!(crate::tools::validate_toolspec(&s).is_err(), "-o (output-file) refusé");

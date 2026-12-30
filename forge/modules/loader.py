@@ -312,7 +312,7 @@ def _reject_dangerous(data):
     binary = data.get("binary", "")
     if isinstance(binary, str) and binary:
         base = re.split(r"[\\/]", binary)[-1].lower().split(".")[0]
-        if base in _INTERPRETER_BINARIES:
+        if base in _INTERPRETER_BINARIES or base.rstrip("0123456789-") in _INTERPRETER_BINARIES:
             return (f"binaire '{binary}' est un interpréteur/shell ('{base}') — refusé "
                     f"(réintroduirait le shell)")
         reason = _dangerous_flag(binary)

@@ -117,3 +117,29 @@ async fn a_finding_is_unique_within_its_engagement_only() {
     let ix: i64 = conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='ix_f' AND tbl_name='finding'", [], |r| r.get(0)).unwrap();
     assert_eq!(ix, 1);
 }
+
+/// Un mandat clos ne tire plus, même si la requête nomme l'engagement archivé.
+#[tokio::test]
+async fn an_archived_engagement_does_not_run() {
+    let ledger = tmp_path("rights-arch");
+    let app = test_app(&ledger);
+    insert_test_engagement(&app, 1, &["a.example.com"], "grey", &ledger);
+    app.db().execute("UPDATE engagement SET status='archived' WHERE id=1", []).unwrap();
+    let admin = admin_session(&app, "root");
+    let resp = run_create(State(app.clone()), conn_info(), admin,
+        Json(json!({"campaign": "c", "targets": ["a.example.com"], "engagement_id": 1, "modules": ["recon.http"]}))).await.into_response();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(resp_json(resp).await["error"], "engagement_archived");
+}
+
+/// Les adresses internes qui n'étaient pas nommées par la deny-list, y compris portées par une v6.
+#[test]
+fn integration_fetches_refuse_every_internal_form() {
+    for ip in ["0.1.2.3", "100.64.0.1", "100.100.100.200", "224.0.0.1", "240.0.0.1", "255.255.255.255", "ff02::1",
+               "64:ff9b::a9fe:a9fe", "2002:7f00:1::", "::7f00:1", "::ffff:10.0.0.1"] {
+        assert!(integration_ip_denied(&ip.parse().unwrap()).is_some(), "{ip}");
+    }
+    for ip in ["93.184.216.34", "100.128.0.1", "223.255.255.1", "2606:4700::1111", "64:ff9b::5db8:d822", "2002:5db8:d822::"] {
+        assert!(integration_ip_denied(&ip.parse().unwrap()).is_none(), "{ip}");
+    }
+}

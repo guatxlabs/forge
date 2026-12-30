@@ -44,10 +44,15 @@ pub(crate) const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 pub(crate) fn integration_ip_denied(ip: &IpAddr) -> Option<&'static str> {
     // Réduit un IPv6 mappé/compatible-IPv4 (::ffff:169.254.169.254, ::a.b.c.d) à sa forme v4 pour qu'une
     // adresse interne encapsulée en v6 ne contourne pas les tests v4.
-    match ip.to_canonical() {
+    match embedded_v4(ip) {
         IpAddr::V4(v4) => {
-            if v4.is_unspecified() {
-                Some("0.0.0.0/unspecified")
+            let [a, b, ..] = v4.octets();
+            if a == 0 {
+                Some("0.0.0.0/8 (cette machine)")
+            } else if a == 100 && (b & 0xc0) == 64 {
+                Some("100.64.0.0/10 partagé (dont métadonnées cloud 100.100.100.200)")
+            } else if a >= 224 {
+                Some("multicast ou réservé 224.0.0.0/3")
             } else if v4.is_loopback() {
                 Some("loopback 127.0.0.0/8")
             } else if v4.is_link_local() {
@@ -69,11 +74,27 @@ pub(crate) fn integration_ip_denied(ip: &IpAddr) -> Option<&'static str> {
                     Some("RFC4193 ULA fc00::/7 (dont fd00:ec2::254 IMDSv6)")
                 } else if (seg0 & 0xffc0) == 0xfe80 {
                     Some("link-local fe80::/10")
+                } else if (seg0 & 0xff00) == 0xff00 {
+                    Some("multicast ff00::/8")
                 } else {
                     None
                 }
             }
         }
+    }
+}
+
+/// L'adresse v4 qu'une v6 fait atteindre : mappée (`::ffff:a.b.c.d`), compatible (`::a.b.c.d`), traduite
+/// par NAT64 (`64:ff9b::a.b.c.d`) ou acheminée par 6to4 (`2002:aabb:ccdd::`). Sinon l'adresse telle quelle.
+fn embedded_v4(ip: &IpAddr) -> IpAddr {
+    let IpAddr::V6(v6) = ip.to_canonical() else { return ip.to_canonical() };
+    let s = v6.segments();
+    let v4 = |hi: u16, lo: u16| IpAddr::V4((u32::from(hi) << 16 | u32::from(lo)).into());
+    match s {
+        [0, 0, 0, 0, 0, 0, hi, lo] if hi != 0 => v4(hi, lo),
+        [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] => v4(hi, lo),
+        [0x2002, hi, lo, ..] => v4(hi, lo),
+        _ => IpAddr::V6(v6),
     }
 }
 

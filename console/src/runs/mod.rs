@@ -185,6 +185,14 @@ pub(crate) async fn run_create(State(app): State<App>, ConnectInfo(peer): Connec
         );
     }
 
+    // (1d) MANDAT CLOS — un engagement archivé se lit et se rapporte, il ne tire plus. Le réactiver est un
+    // geste explicite, journalisé.
+    let status = app.store().query_row("SELECT status FROM engagement WHERE id=?", &crate::sql_params![eng.id], |r| r.get_opt_str(0));
+    if matches!(status, Ok(Some(ref s)) if s == "archived") {
+        return (StatusCode::CONFLICT, Json(json!({"error": "engagement_archived",
+            "why": format!("engagement #{} archivé : réactive-le pour lancer un run", eng.id)})));
+    }
+
     // (2) validation stricte de l'entrée
     let campaign = match validate_campaign(body.get("campaign").and_then(|v| v.as_str()).unwrap_or("")) {
         Ok(c) => c,
@@ -453,7 +461,7 @@ pub(crate) async fn import_scan(
     //     moteur Python. Le scope-guard (roe.Scope) filtre les assets hors périmètre au parse.
     let import_dir = std::env::temp_dir().join(format!("forge-import-{}-{}", chrono_now_compact(),
         gen_token().chars().take(8).collect::<String>()));
-    if std::fs::create_dir_all(&import_dir).is_err() {
+    if create_private_dir(&import_dir).is_err() {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "mkdir_failed"}))).into_response();
     }
     let file_path = import_dir.join("scan.input");
@@ -467,8 +475,8 @@ pub(crate) async fn import_scan(
         "in_scope": eng.scope_in,
         "out_scope": eng.scope_out,
     });
-    if std::fs::write(&file_path, content.as_bytes()).is_err()
-        || std::fs::write(&scope_path, serde_json::to_vec(&scope_doc).unwrap()).is_err()
+    if write_private_file(&file_path, content.as_bytes()).is_err()
+        || write_private_file(&scope_path, &serde_json::to_vec(&scope_doc).unwrap()).is_err()
     {
         let _ = std::fs::remove_dir_all(&import_dir);
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "write_failed"}))).into_response();

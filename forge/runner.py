@@ -239,7 +239,8 @@ def entrypoint_refusal(entrypoint):
         return (f"entrypoint docker {entrypoint!r} hors charset borné (alphanumérique + `. _ + / -`, "
                 f"jamais un '-' initial, ni espace, ni métacaractère shell)")
     base = re.split(r"[\\/]", entrypoint)[-1].lower().split(".")[0]
-    if base in _ENTRYPOINT_INTERPRETERS:
+    # `perl5.36`, `php8.2` : le même interpréteur sous son nom versionné.
+    if base in _ENTRYPOINT_INTERPRETERS or base.rstrip("0123456789-") in _ENTRYPOINT_INTERPRETERS:
         return (f"entrypoint docker {entrypoint!r} est un interpréteur/shell ({base!r}) — refusé : "
                 f"`--entrypoint {base} IMAGE -c '…'` réintroduirait le shell que l'argv fixe interdit")
     return None

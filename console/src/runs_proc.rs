@@ -167,8 +167,9 @@ async fn reap_orphaned_spawn(pgid: i32, mut child: tokio::process::Child, run_di
     let _ = std::fs::remove_dir_all(run_dir);
 }
 
-/// Préfixes des dirs temp éphémères : un par RUN (`runs_proc`) et un par DRY-PLAN (`planning`).
-pub(crate) const RUN_DIR_PREFIXES: [&str; 2] = ["forge-run-", "forge-plan-"];
+/// Préfixes des dirs temp éphémères : un par RUN (`runs_proc`), un par DRY-PLAN (`planning`) et un par
+/// IMPORT de scan (`runs`), qui porte le fichier déposé par le client.
+pub(crate) const RUN_DIR_PREFIXES: [&str; 3] = ["forge-run-", "forge-plan-", "forge-import-"];
 
 /// Âge à partir duquel un dir temp est réputé ABANDONNÉ. Doit dépasser la plus longue exécution
 /// plausible, sinon on supprime sous les pieds d'un run vivant : le watchdog plafonne un run à

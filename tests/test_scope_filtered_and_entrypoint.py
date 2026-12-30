@@ -304,7 +304,7 @@ class TestDockerEntrypoint(unittest.TestCase):
             self.assertIsNone(runner.entrypoint_refusal(ep), f"{ep!r} aurait dû passer")
 
     def test_interpreters_and_shells_are_refused(self):
-        for ep in ("sh", "bash", "/bin/sh", "/bin/busybox", "python3.11", "/usr/bin/env",
+        for ep in ("sh", "bash", "/bin/sh", "/bin/busybox", "python3.11", "perl5.36", "php8.2", "lua-5.4", "/usr/bin/env",
                    "BUSYBOX", "node", "perl", "socat"):
             with self.subTest(ep=ep):
                 reason = runner.entrypoint_refusal(ep)

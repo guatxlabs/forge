@@ -241,7 +241,9 @@ fn validate_binary(binary: &str) -> Result<(), String> {
     let base = binary.rsplit(['/', '\\']).next().unwrap_or(binary).to_ascii_lowercase();
     // retire un éventuel suffixe .exe/.bat/.cmd pour la comparaison.
     let base = base.split('.').next().unwrap_or(&base);
-    if INTERPRETER_BINARIES.contains(&base) {
+    // `perl5.36`, `php8.2`, `lua5.4` : le même interpréteur sous son nom versionné.
+    let unversioned = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-');
+    if INTERPRETER_BINARIES.contains(&base) || INTERPRETER_BINARIES.contains(&unversioned) {
         return Err(format!(
             "binary '{binary}' est un interpréteur/shell ('{base}') — refusé (réintroduirait le shell)"
         ));

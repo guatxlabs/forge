@@ -43,11 +43,11 @@ fn purge_epargne_les_dirs_recents_et_ramasse_les_abandonnes() {
 /// Le préfixe des dry-plans doit rester DISTINCT de celui des runs (la collision d'origine), tout
 /// en restant couvert par la purge — sinon on échange une collision contre une fuite.
 #[test]
-fn les_deux_prefixes_sont_distincts_et_couverts() {
-    assert_eq!(RUN_DIR_PREFIXES.len(), 2);
+fn les_prefixes_sont_distincts_et_couverts() {
+    assert_eq!(RUN_DIR_PREFIXES.len(), 3);
     assert!(!RUN_DIR_PREFIXES[1].starts_with(RUN_DIR_PREFIXES[0]),
             "le préfixe de plan ne doit pas être un sous-préfixe de celui des runs");
-    for name in ["forge-run-42", "forge-plan-abc"] {
+    for name in ["forge-run-42", "forge-plan-abc", "forge-import-20260101-ab"] {
         assert!(RUN_DIR_PREFIXES.iter().any(|p| name.starts_with(p)),
                 "{name} doit rester couvert par la purge");
     }

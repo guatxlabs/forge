@@ -11,6 +11,14 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security — closed mandates stay closed, and other console hardening
+
+- An archived engagement no longer starts a run (`409 engagement_archived`). Reactivate it first.
+- The temporary folder of a scan import is private (`0700`), and is cleared like the others after a crash.
+- The console's own requests also refuse `0.0.0.0/8`, `100.64.0.0/10`, multicast and reserved ranges, and an
+  internal IPv4 address carried by an IPv6 one (NAT64, 6to4, IPv4-compatible).
+- A tool or a container entrypoint cannot be a versioned interpreter either (`perl5.36`, `php8.2`).
+
 ### Security — a client's findings no longer depend on another client's
 
 - A finding is unique within its engagement. It used to be refused when another engagement already had the
