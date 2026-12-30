@@ -176,7 +176,10 @@ câblage minimal `mod tenancy;` dans `main.rs`) ; le cœur n'en dépend jamais.
     reste — y compris `super_admin` — est rejeté au moment de la config). Quand plusieurs groupes mappés
     correspondent, le **rôle le plus élevé l'emporte** (plafonné à admin) ; **SCIM clampe en plus admin → operator**
     (le provisioning de masse automatisé ne confère jamais automatiquement l'admin de console). Les tenant
-    grants ne sont posés que lorsque la **multi-tenance** est également engagée. Il est engagé dès que
+    grants ne sont posés que lorsque la **multi-tenance** est également engagée. **Ce qu'un groupe donne part avec lui** : sortir du
+    groupe, le supprimer, ou recevoir un claim `groups` vide abaisse le rôle et retire les grants que le groupe
+    avait posés ; un grant donné à la main reste. Un compte SSO est **lié au `sub`** de sa première connexion :
+    une autre identité qui donne le même login est refusée. Il est engagé dès que
     **SSO ou SCIM** est engagé (`rbac::enabled()` = `sso::enabled() || scim::enabled()`).
     **Build par DÉFAUT : les deux flags OFF ⇒ `/api/rbac/*` est désactivé (404), la table de mapping n'est
     jamais créée, et l'assignation de rôle reste admin-only exactement comme aujourd'hui** (tous les tests

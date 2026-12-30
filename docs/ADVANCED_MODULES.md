@@ -176,7 +176,10 @@ minimal `mod tenancy;` wiring in `main.rs`); the core never depends on it.
     else — including `super_admin` — is rejected at config time). When several mapped groups
     match, the **highest role wins** (capped at admin); **SCIM additionally clamps admin → operator**
     (automated mass provisioning never automatically confers console admin). Tenant
-    grants are set only when **multi-tenancy** is also engaged. It is engaged as soon as
+    grants are set only when **multi-tenancy** is also engaged. **What a group gave goes away with it**: leaving
+    the group, deleting it, or an empty `groups` claim lowers the role and removes the grants that the group had
+    set; a grant given by hand stays. An SSO account is **bound to the `sub`** of its first sign-in: another
+    identity that yields the same login is refused. It is engaged as soon as
     **SSO or SCIM** is engaged (`rbac::enabled()` = `sso::enabled() || scim::enabled()`).
     **DEFAULT build: both flags OFF ⇒ `/api/rbac/*` is disabled (404), the mapping table is
     never created, and role assignment stays admin-only exactly as today** (all existing tests

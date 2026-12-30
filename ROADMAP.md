@@ -118,8 +118,8 @@ None of them is fixed by a simple patch.
   setting escapes it, and the run names it. Conversely, control-plane traffic to the **operator's**
   services is deliberately not counted against the target's request budget.
 - **Authenticated surfaces** — `recon.crawl` explores the site with the session, but only link by link and
-  without submitting any form. The external crawlers stay anonymous and only see the public surface. The gain
-  on the DVWA bench is not measured yet.
+  without submitting any form. The external crawlers stay anonymous and only see the public surface. On the
+  DVWA bench, a campaign finds none of the 9 expected classes without it, and 6 with it.
 - **Crawling and JavaScript rendering** — `recon.js_endpoints` reads the routes of a single-page application
   in its scripts, lazily loaded chunks included. It is a pattern reading: a route assembled from several
   variables escapes, unless the optional browser service is there to observe it.
@@ -131,16 +131,10 @@ None of them is fixed by a simple patch.
   witness anchor. See [`docs/KEY_CUSTODY.md`](docs/KEY_CUSTODY.md).
 - **Detection collectors fail-open by design** — they feed reporting and coverage
   measurement, **never** a firing decision: scope, ROE and ledger stay fail-closed.
-- **A secret MAY go out in plaintext to an explicitly authorized INTERNAL target.** It is the only
-  surviving exception to "no plaintext", and it is narrow: it requires at once a
-  **private** address, an **explicit** authorization (`FORGE_ALLOW_INTERNAL_INTEGRATIONS`), and none of
-  this is the default. To a **public** target, a plaintext secret is refused before connection,
-  with no variable to open it.
-  *Why it stays open*: requiring `https` as soon as a secret exists breaks the reference
-  on-prem deployment — an authenticated internal collector without a TLS listener. An enterprise CA
-  changes nothing there: it provides an **anchor**, not a **listener**. Closing this door is a
-  product trade-off, not technical debt; technically, it is a single condition in
-  `net::reject_cleartext_secret`, at the price of a clean break for these installations.
+- **A secret goes out in plaintext to the machine itself only.** Any routable address, private or public, is
+  refused without `https`, and no variable opens it: `FORGE_ALLOW_INTERNAL_INTEGRATIONS` allows reaching
+  an internal address, never sending it a secret in plaintext. An internal collector needs a TLS listener;
+  its private CA is given through `FORGE_EXTRA_CA_PEM`.
 - **Authentication material in backups** — an archive contains the whole database, hence
   all stored auth material. This is **inherent**: a backup must restore faithfully, and
   redacting the archive would lose the context on restore. The guarantee is therefore not "no

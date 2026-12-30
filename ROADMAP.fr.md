@@ -119,7 +119,7 @@ Aucun ne se corrige par un simple correctif.
   les services **de l'opérateur** n'est délibérément pas compté contre le budget de requêtes de la cible.
 - **Surfaces authentifiées** — `recon.crawl` explore le site avec la session, mais seulement de lien en
   lien et sans soumettre de formulaire. Les crawlers externes restent anonymes et ne voient que la surface
-  publique. Le gain sur le banc DVWA n'est pas encore mesuré.
+  publique. Sur le banc DVWA, une campagne ne trouve aucune des 9 classes attendues sans lui, et 6 avec.
 - **Crawl et rendu JavaScript** — `recon.js_endpoints` lit les routes d'une application monopage dans ses
   scripts, morceaux chargés à la demande compris. C'est une lecture par motifs : une route assemblée depuis
   plusieurs variables échappe, sauf si le service navigateur, facultatif, est là pour l'observer.
@@ -131,16 +131,10 @@ Aucun ne se corrige par un simple correctif.
   ancre témoin. Voir [`docs/KEY_CUSTODY.md`](docs/KEY_CUSTODY.fr.md).
 - **Collecteurs de détection fail-open par conception** — ils alimentent le reporting et la mesure
   de couverture, **jamais** une décision de tir : scope, ROE et ledger restent fail-closed.
-- **Un secret PEUT partir en clair vers une cible INTERNE explicitement autorisée.** C'est la seule
-  exception survivante à « pas de clair », et elle est étroite : il faut à la fois une adresse
-  **privée**, une autorisation **explicite** (`FORGE_ALLOW_INTERNAL_INTEGRATIONS`), et rien de tout
-  cela n'est le défaut. Vers une cible **publique**, un secret en clair est refusé avant connexion,
-  sans variable pour l'ouvrir.
-  *Pourquoi elle reste ouverte* : exiger `https` dès qu'un secret existe casse le déploiement
-  on-prem de référence — un collecteur interne authentifié sans écouteur TLS. Une AC d'entreprise
-  n'y change rien : elle fournit une **ancre**, pas un **écouteur**. Fermer cette porte est un
-  arbitrage de produit, pas une dette technique ; techniquement, c'est une condition unique dans
-  `net::reject_cleartext_secret`, au prix d'une rupture nette pour ces installations.
+- **Un secret ne part en clair que vers la machine elle-même.** Toute adresse routable, privée ou publique,
+  est refusée sans `https`, et aucune variable ne l'ouvre : `FORGE_ALLOW_INTERNAL_INTEGRATIONS` autorise à
+  atteindre une adresse interne, jamais à y envoyer un secret en clair. Un collecteur interne doit donc
+  écouter en TLS ; sa CA privée se fournit par `FORGE_EXTRA_CA_PEM`.
 - **Matériel d'authentification dans les sauvegardes** — une archive contient la base entière, donc
   tout matériel d'auth stocké. C'est **inhérent** : une sauvegarde doit restaurer fidèlement, et
   rédiger l'archive ferait perdre le contexte à la restauration. La garantie n'est donc pas « pas de
