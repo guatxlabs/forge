@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Forge console — ce que devient un droit quand le compte ou l'engagement qui le portait disparaît.
+use super::*;
+use crate::testutil::*;
+
+fn count(app: &App, sql: &str) -> i64 {
+    app.db().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+async fn new_engagement(app: &App, admin: &HeaderMap) -> i64 {
+    let resp = engagements_create(State(app.clone()), conn_info(), admin.clone(),
+        Json(json!({"name": "E", "scope_json": {"in_scope": ["a.example.com"]}}))).await.into_response();
+    assert_eq!(resp.status(), StatusCode::OK);
+    resp_json(resp).await["engagement"]["id"].as_i64().unwrap()
+}
+
+/// SQLite redonne l'id d'un compte supprimé au compte créé ensuite : il ne doit rien en hériter.
+#[tokio::test]
+async fn a_new_account_never_inherits_the_rights_of_a_deleted_one() {
+    let ledger = tmp_path("rights-user");
+    let (app, _alice, _bob, _fa, fb) = seed_two_tenants(&ledger, &tmp_path("rights-user-b"));
+    { let db = app.db(); upsert_user(&db, "root", "admin", &hash_pw("pw")).unwrap(); upsert_user(&db, "carol", "operator", &hash_pw("pw")).unwrap(); }
+    let carol = uid_of(&app, "carol");
+    grant_tenant(&app, carol, 2, "tenant_admin");
+    {
+        let db = app.db();
+        db.execute("INSERT INTO engagement_grant(user_id,engagement_id,role,created) VALUES(?,2,'admin','')", [carol]).unwrap();
+        db.execute("INSERT INTO notification(user_id,kind,text) VALUES(?,'assign','client B')", [carol]).unwrap();
+        db.execute("UPDATE finding SET assignee=? WHERE id=?", [carol, fb]).unwrap();
+    }
+    admin_delete_user(&app, "root", "carol").unwrap();
+    { let db = app.db(); upsert_user(&db, "dave", "viewer", &hash_pw("pw")).unwrap(); }
+    let dave = uid_of(&app, "dave");
+    assert_eq!(dave, carol, "le test n'a de sens que si l'id est redonné");
+    for table in ["tenant_grant", "engagement_grant", "notification"] {
+        assert_eq!(count(&app, &format!("SELECT COUNT(*) FROM {table} WHERE user_id={dave}")), 0, "{table}");
+    }
+    assert_eq!(count(&app, "SELECT COUNT(*) FROM finding WHERE assignee IS NOT NULL"), 0);
+    let (tok, _) = create_session(&app, dave);
+    assert!(!tenancy::engagement_visible(&app, &bearer_headers(&tok), 2), "dave ne voit pas le tenant B");
+}
+
+/// Le ledger d'un engagement supprimé reste sur disque : son id ne doit plus servir, et ni le client ni les
+/// accès de l'ancien ne passent au nouveau.
+#[tokio::test]
+async fn a_new_engagement_never_takes_over_a_deleted_one() {
+    let dir = tmp_dir("rights-eng");
+    let ledger = format!("{dir}/engagement.jsonl");
+    let app = test_app(&ledger);
+    insert_test_engagement(&app, 1, &["a.example.com"], "grey", &ledger);
+    let admin = admin_session(&app, "root");
+    let first = new_engagement(&app, &admin).await;
+    {
+        let db = app.db();
+        settings_set(&db, &format!("branding.{first}"), r#"{"customer_name":"Client A"}"#).unwrap();
+        db.execute("INSERT INTO engagement_grant(user_id,engagement_id,role,created) VALUES(9,?,'admin','')", [first]).unwrap();
+    }
+    engagement_do_delete(&app, first, "root").unwrap();
+    let second = new_engagement(&app, &admin).await;
+    assert!(second > first, "id jamais redonné : {second} après {first}");
+    let path: String = app.db().query_row("SELECT ledger_path FROM engagement WHERE id=?", [second], |r| r.get(0)).unwrap();
+    assert!(!read_ledger_lines(&path).iter().any(|e| e["kind"] == "console.engagement.delete"), "piste d'audit neuve");
+    assert_eq!(count(&app, "SELECT COUNT(*) FROM settings WHERE key LIKE 'branding.%'"), 0);
+    assert_eq!(count(&app, "SELECT COUNT(*) FROM engagement_grant"), 0);
+}
+
+/// Base antérieure au correctif : les restes de suppressions passées sont repris au démarrage.
+#[tokio::test]
+async fn boot_clears_what_older_deletions_left_behind() {
+    let dir = tmp_dir("rights-boot");
+    std::fs::create_dir_all(format!("{dir}/tenant-3")).unwrap();
+    std::fs::write(format!("{dir}/tenant-3/engagement-41.jsonl"), "").unwrap();
+    let ledger = format!("{dir}/engagement.jsonl");
+    let app = test_app(&ledger);
+    insert_test_engagement(&app, 1, &["a.example.com"], "grey", &ledger);
+    let admin = admin_session(&app, "root");
+    grant_tenant(&app, uid_of(&app, "root"), 1, "tenant_admin");
+    grant_tenant(&app, 77, 1, "tenant_admin");
+    { let db = app.db(); settings_set(&db, "branding.12", "{}").unwrap(); settings_set(&db, "branding.1", "{}").unwrap(); settings_set(&db, "branding", "{}").unwrap(); }
+    schema::purge_orphan_rights(&app.store());
+    seed_engagement_id_floor(&app);
+    assert_eq!(count(&app, "SELECT COUNT(*) FROM tenant_grant"), 1, "seul le grant d'un compte existant reste");
+    assert_eq!(count(&app, "SELECT COUNT(*) FROM settings WHERE key LIKE 'branding%'"), 2);
+    assert_eq!(new_engagement(&app, &admin).await, 42);
+}
+
+/// Le nom du client d'un autre tenant ne se lit pas par `?engagement=`.
+#[tokio::test]
+async fn branding_of_another_tenant_is_not_readable() {
+    let ledger = tmp_path("rights-brand");
+    let (app, alice, bob, _fa, _fb) = seed_two_tenants(&ledger, &tmp_path("rights-brand-b"));
+    { let db = app.db(); settings_set(&db, "branding.2", r#"{"customer_name":"Client B"}"#).unwrap(); }
+    for (who, sees) in [(alice, false), (bob, true)] {
+        let q = Query(HashMap::from([("engagement".to_string(), "2".to_string())]));
+        let body = resp_json(reports::branding_get(State(app.clone()), who, q).await).await;
+        assert_eq!(body.to_string().contains("Client B"), sees, "{body}");
+    }
+}

@@ -500,6 +500,8 @@ mod tests_field_crypto;
 #[cfg(test)]
 mod tests_tenancy_rbac;
 #[cfg(test)]
+mod tests_rights_lifecycle;
+#[cfg(test)]
 mod tests_planning_techniques;
 #[cfg(test)]
 mod tests_reports_purple;

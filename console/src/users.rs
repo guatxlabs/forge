@@ -212,12 +212,21 @@ pub(crate) fn admin_delete_user(app: &App, actor: &str, target_login: &str) -> R
         // révoque les sessions AVANT la suppression de la ligne (effet immédiat + pas d'orphelin).
         // FAIL-CLOSED : un échec de la purge -> 500 typé AVANT le DELETE users (donc rien n'est supprimé,
         // aucun état partiel) et AVANT le ledger. Un retry re-purge puis supprime idempotemment.
-        store.execute(
-            "DELETE FROM session WHERE user_id=(SELECT id FROM users WHERE login=?)",
-            &crate::sql_params![&target_login],
-        ).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("purge des sessions échouée: {e}")))?;
-        store.execute("DELETE FROM users WHERE login=?", &crate::sql_params![&target_login])
+        // Les droits partent AVEC le compte : SQLite redonne l'id libéré au compte créé ensuite, qui en
+        // hériterait. Tables SCIM/SSO créées à la demande : leur absence n'est pas une erreur.
+        let uid = store
+            .query_row("SELECT id FROM users WHERE login=?", &crate::sql_params![&target_login], |r| r.get_i64(0))
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("suppression échouée: {e}")))?;
+        for table in schema::LAZY_USER_TABLES {
+            let _ = store.execute(&format!("DELETE FROM {table} WHERE user_id=?"), &crate::sql_params![uid]);
+        }
+        store.with_tx(|tx| {
+            for table in schema::USER_TABLES {
+                tx.execute(&format!("DELETE FROM {table} WHERE user_id=?"), &crate::sql_params![uid])?;
+            }
+            tx.execute("UPDATE finding SET assignee=NULL WHERE assignee=?", &crate::sql_params![uid])?;
+            tx.execute("DELETE FROM users WHERE id=?", &crate::sql_params![uid])
+        }).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("suppression échouée: {e}")))?;
     }
     app.recompute_auth_required();
     app.bump_cache_epoch(); // B6 (HA): invalidate peers' auth_required cache (account deleted)

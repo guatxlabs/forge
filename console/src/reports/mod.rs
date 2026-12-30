@@ -103,11 +103,16 @@ fn effective_branding(app: &App, eid: i64) -> Value {
 
 /// GET /api/report/branding[?engagement=<id>] — branding EFFECTIF + valeurs brutes (global + override).
 /// Lecture (viewer+). Aucun secret exposé (le branding n'en contient pas).
-async fn branding_get(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+pub(crate) async fn branding_get(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     if !viewer_allowed(&app, &headers) {
         return viewer_denied();
     }
-    let eid = q.get("engagement").and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(1);
+    // Le nom et le logo du CLIENT ne sortent pas de son tenant : engagement non visible => global seul.
+    let eid = if crate::tenancy::enabled(&app) {
+        crate::resolve_view_engagement_id(&app, &headers, &q)
+    } else {
+        q.get("engagement").and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(1)
+    };
     let (global, per) = {
         let store = app.store();
         (

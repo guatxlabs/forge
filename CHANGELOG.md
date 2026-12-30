@@ -11,6 +11,15 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security — rights no longer outlive the account or the client that held them
+
+- Deleting an account also deletes its tenant and engagement grants, its notifications and its assignments.
+  SQLite gives a freed id to the next account, which used to inherit them.
+- The id of a deleted engagement is never given again. Its audit trail stays on disk, and a new engagement
+  used to write into it and read it. Its client name, logo, saved views and grants are deleted with it.
+- Leftovers from earlier deletions are cleared at startup.
+- `GET /api/report/branding?engagement=N` no longer returns the client name of another tenant.
+
 ### Security — external tools no longer receive Forge's own secrets
 
 A launched tool used to inherit the whole environment of the engine, including the console's token, database

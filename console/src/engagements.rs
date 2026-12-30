@@ -176,6 +176,53 @@ pub(crate) fn derive_engagement_ledger_path(app: &App, id: i64, tenant_id: i64) 
     }
 }
 
+/// Plus grand id d'engagement déjà porté par un ledger, supprimé ou non (réglage interne).
+const ENGAGEMENT_ID_FLOOR: &str = "engagement.id_floor";
+
+fn engagement_id_floor(store: &crate::store::Store) -> i64 {
+    crate::settings_get_store(store, ENGAGEMENT_ID_FLOOR).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// Au démarrage : retient les ids des ledgers dédiés présents sur disque, pour les engagements supprimés
+/// avant que `ENGAGEMENT_ID_FLOOR` n'existe.
+pub(crate) fn seed_engagement_id_floor(app: &App) {
+    let dir = match std::path::Path::new(app.ledger_path.as_str()).parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let names = |d: &std::path::Path| -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(d).map(|es| es.flatten().map(|e| e.path()).collect()).unwrap_or_default()
+    };
+    let file_name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut files = names(&dir);
+    for sub in files.clone() {
+        if file_name(&sub).starts_with("tenant-") {
+            files.extend(names(&sub));
+        }
+    }
+    let seen = files.iter()
+        .filter_map(|p| file_name(p).strip_prefix("engagement-")?.strip_suffix(".jsonl")?.parse::<i64>().ok())
+        .max()
+        .unwrap_or(0);
+    let store = app.store();
+    if seen > engagement_id_floor(&store) {
+        let _ = crate::settings_set_store(&store, ENGAGEMENT_ID_FLOOR, &seen.to_string());
+    }
+}
+
+/// Id définitif d'un engagement tout juste inséré. SQLite redonne l'id d'un engagement supprimé, or le
+/// ledger de celui-ci RESTE sur disque : le nouvel engagement écrirait dans la piste d'audit d'un autre
+/// client et la relirait. Un id sous `ENGAGEMENT_ID_FLOOR` est donc remplacé par le suivant.
+fn never_reused_id(store: &crate::store::Store, id: i64) -> crate::store::StoreResult<i64> {
+    let floor = engagement_id_floor(store);
+    if id > floor {
+        return Ok(id);
+    }
+    store.execute("UPDATE engagement SET id=? WHERE id=?", &crate::sql_params![floor + 1, id])?;
+    crate::schema::advance_pg_identity_sequences(store);
+    Ok(floor + 1)
+}
+
 /// Valide/canonicalise le scope d'un engagement depuis un objet `{mode?, in_scope?, out_scope?}`.
 /// mode ∈ {white,grey,black} (défaut grey). in_scope/out_scope = tableaux (≤256) de motifs bornés.
 /// Renvoie (scope_json canonique, mode). Fonction PURE (aucune I/O).
@@ -687,6 +734,10 @@ pub(crate) async fn engagements_create(
             Ok(id) => id,
             Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "create_failed", "why": e.to_string()}))).into_response(),
         };
+        let id = match never_reused_id(&store, id) {
+            Ok(id) => id,
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "create_failed", "why": e.to_string()}))).into_response(),
+        };
         // ADVANCED : rattache le nouvel engagement au tenant accordé résolu (community: pas d'UPDATE).
         // FAIL-CLOSED : un échec de ce rattachement laisserait l'engagement dans le tenant #1 par défaut (mauvais
         // tenant) tout en renvoyant `ok:true` + un ledger `console.engagement.create` (fausse attestation). On
@@ -927,6 +978,13 @@ pub(crate) fn engagement_do_delete(app: &App, id: i64, actor: &str) -> Result<Va
             tx.execute("DELETE FROM run_job WHERE engagement_id=?", &crate::sql_params![id])?;
             tx.execute("DELETE FROM settings WHERE key=?", &crate::sql_params![technique_selection_key(id)])?;
             tx.execute("DELETE FROM settings WHERE key=?", &crate::sql_params![workflows_key(id)])?;
+            tx.execute("DELETE FROM settings WHERE key=?", &crate::sql_params![format!("branding.{id}")])?;
+            if id > engagement_id_floor(tx.store()) {
+                crate::settings_set_store(tx.store(), ENGAGEMENT_ID_FLOOR, &id.to_string()).map_err(crate::store::StoreError::Backend)?;
+            }
+            for table in ["engagement_grant", "saved_view", "notification"] {
+                tx.execute(&format!("DELETE FROM {table} WHERE engagement_id=?"), &crate::sql_params![id])?;
+            }
             tx.execute("DELETE FROM engagement WHERE id=?", &crate::sql_params![id])?;
             Ok(())
         });

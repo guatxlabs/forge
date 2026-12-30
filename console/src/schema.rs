@@ -763,6 +763,25 @@ pub(crate) fn ensure_default_engagement(store: &crate::store::Store, scope_in: &
     );
 }
 
+/// Tables dont chaque ligne appartient à UN compte par son `user_id` numérique : purgées avec lui.
+pub(crate) const USER_TABLES: [&str; 4] = ["session", "tenant_grant", "engagement_grant", "notification"];
+/// Idem, mais créées au premier usage de SCIM ou du SSO : elles peuvent manquer.
+pub(crate) const LAZY_USER_TABLES: [&str; 5] =
+    ["scim_group_member", "scim_user", "sso_managed", "sso_identity", "rbac_idp_grant"];
+
+/// Retire les droits laissés par des comptes et des engagements DÉJÀ supprimés : sans cela, le prochain
+/// compte créé sous un id libéré les recevrait. Idempotent, joué à chaque démarrage.
+pub(crate) fn purge_orphan_rights(store: &crate::store::Store) {
+    for table in USER_TABLES.iter().chain(LAZY_USER_TABLES.iter()) {
+        let _ = store.execute(&format!("DELETE FROM {table} WHERE user_id NOT IN (SELECT id FROM users)"), &crate::sql_params![]);
+    }
+    let _ = store.execute("DELETE FROM engagement_grant WHERE engagement_id NOT IN (SELECT id FROM engagement)", &crate::sql_params![]);
+    let _ = store.execute(
+        "DELETE FROM settings WHERE key LIKE 'branding.%' AND key NOT IN (SELECT 'branding.' || CAST(id AS TEXT) FROM engagement)",
+        &crate::sql_params![],
+    );
+}
+
 /// MIGRATION ZÉRO-PERTE (ADVANCED / rétro-compat) — garantit le TENANT #1 (défaut). Si la table
 /// `tenant` est VIDE : crée le tenant #1, backfille tout engagement au tenant #1 (la colonne
 /// `engagement.tenant_id` a DEFAULT 1, ceci est un filet défensif), et SÈME un grant vers le tenant #1

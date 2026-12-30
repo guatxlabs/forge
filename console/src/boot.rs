@@ -477,6 +477,8 @@ pub(crate) async fn serve() {
         ensure_default_tenant(&app.store());
         advance_pg_identity_sequences(&app.store());
     }
+    schema::purge_orphan_rights(&app.store());
+    seed_engagement_id_floor(&app);
     // CHIFFREMENT DE CHAMP AU REPOS — le matériel d'authentification par-engagement (bearer/cookies/
     // en-têtes des comptes de test) est chiffré à l'écriture depuis cette version. Une base ANTÉRIEURE le
     // porte EN CLAIR : on la convertit ICI, en place, idempotemment. Sans clé on ne convertit rien mais
