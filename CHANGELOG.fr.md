@@ -11,6 +11,62 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Sécurité — un mandat clos le reste, et autres durcissements de la console
+
+- Un engagement archivé ne lance plus de run (`409 engagement_archived`). Il faut d'abord le réactiver.
+- Le dossier temporaire d'un import de scan est privé (`0700`), et il est purgé comme les autres après un arrêt brutal.
+- Les requêtes propres à la console refusent aussi `0.0.0.0/8`, `100.64.0.0/10`, les plages multicast et
+  réservées, et une adresse IPv4 interne portée par une IPv6 (NAT64, 6to4, compatible IPv4).
+- Un outil ou un point d'entrée de conteneur ne peut pas non plus être un interpréteur versionné (`perl5.36`, `php8.2`).
+
+### Sécurité — les findings d'un client ne dépendent plus de ceux d'un autre
+
+- Un finding est unique au sein de son engagement. Il était refusé quand un autre engagement avait déjà la même
+  campagne, la même cible et le même titre. La table est reconstruite une fois au démarrage ; ids et index restent.
+
+### Sécurité — SSO et SCIM : un compte, une identité, et des droits qui s'en vont
+
+- Un compte est lié à l'identité (`sub`) de sa première connexion SSO. Deux adresses différentes pouvaient donner
+  le même login (`a@b.c` et `a.b@c`), et une adresse réattribuée ouvrait le compte de son ancien titulaire.
+  Changer le fournisseur ou l'identifiant client dans la configuration renouvelle le lien.
+- Un claim `groups` vide abaisse le rôle, comme une liste sans groupe connu. Un claim absent ne change rien.
+- Sortir d'un groupe SCIM, ou le supprimer, retire le rôle et l'accès au tenant qu'il donnait. La réponse était
+  200 mais rien n'était retiré. La forme `remove` d'Azure AD et `replace members` sont maintenant appliquées.
+- Seuls les accès donnés par un groupe à partir de cette version sont retirés : vérifier une fois les anciens à la main.
+
+### Sécurité — un droit ne survit plus au compte ou au client qui le portait
+
+- Supprimer un compte supprime aussi ses accès aux tenants et aux engagements, ses notifications et ses
+  assignations. SQLite redonne un id libéré au compte suivant, qui en héritait.
+- L'id d'un engagement supprimé n'est jamais redonné. Sa piste d'audit reste sur le disque, et un nouvel
+  engagement y écrivait et la relisait. Son nom de client, son logo, ses vues et ses accès partent avec lui.
+- Les restes des suppressions passées sont retirés au démarrage.
+- `GET /api/report/branding?engagement=N` ne rend plus le nom du client d'un autre tenant.
+
+### Sécurité — un outil externe ne reçoit plus les secrets de Forge
+
+Un outil lancé héritait de tout l'environnement du moteur, dont le jeton de la console, l'adresse de sa base et
+ses clés de chiffrement. Les variables qui commencent par `FORGE_`, `BURP_`, `MSF_RPC_`, `PLUME_`, `ANTHROPIC_`
+ou `OPENAI_` sont retirées, sauf les deux repères qui servent à arrêter les processus restants.
+
+### Sécurité — l'écriture d'une cible ou d'un argument ne fait plus sortir du périmètre
+
+- Une plage comme `203.0.113.1/16` était jugée sur sa première adresse. Elle doit maintenant tenir entière dans
+  le périmètre. Elle est refusée si elle contient une adresse exclue, ou une adresse privée sans `allow_private`.
+- Une cible que deux outils lisent différemment est refusée : une liste (`a.test,b.test`), une espace, une barre
+  oblique inverse, un tiret en tête. Une exclusion vaut aussi pour `host.test.`, pour les caractères pleine
+  chasse et pour `::ffff:a.b.c.d`.
+- `extra_args` : une valeur n'est acceptée que juste après un drapeau qui en prend une. Seule, l'outil la lisait
+  comme une autre cible. Un outil ajouté à la main garde une valeur par drapeau, sauf si elle ressemble à un hôte
+  ou à une URL.
+- Un fichier local privé (non lisible par tous) n'est plus accepté comme wordlist ou comme en-tête : son contenu
+  serait parti vers la cible. Faire `chmod o+r` sur une wordlist personnelle si Forge la refuse.
+- Un `in_scope` passé dans les paramètres d'un module est ignoré. `csrf.state_change`, `path.traversal`,
+  `xss.stored` et `xss.execution` vérifient leurs adresses supplémentaires contre le périmètre.
+- `recon.nmap` écarte les scripts `dos`, `exploit`, `brute`, `fuzzer`, `malware` et `external` quand
+  l'engagement n'autorise pas l'exploitation, et refuse `host/24`.
+- Une virgule dans une adresse découverte n'ajoute plus une seconde cible pour nuclei, httpx et katana.
+
 ### Ajouté — lecture de fichiers, CSRF et XSS exécuté dans le navigateur, en campagne
 
 - `path.traversal` n'exige plus un marqueur posé par l'opérateur. Sans marqueur, il relit par traversée un
