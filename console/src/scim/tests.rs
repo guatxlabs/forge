@@ -598,6 +598,55 @@ use super::*;
         let _ = std::fs::remove_file(&ledger);
     }
 
+    /// Sortir d'un groupe retire ce que ce groupe conférait, quelle que soit la forme de la requête, et
+    /// laisse ce que les autres groupes confèrent ainsi qu'un grant donné à la main.
+    #[tokio::test]
+    async fn leaving_a_group_takes_its_rights_away() {
+        let ledger = tmp_path("scim-leave-ledger");
+        let app = scim_test_app(&ledger);
+        engage_flag(&app);
+        set_token(&app, "tok-lv");
+        { let db = app.db(); crate::settings_set(&db, "advanced.tenancy", "on").unwrap(); }
+        let addr = serve(app.clone()).await;
+        let send = |m: &'static str, p: String, b: Value| async move {
+            let r = http_raw(addr, &body_req(m, &p, &b.to_string(), &bearer_hdr("tok-lv"))).await;
+            assert!(parse_status(&r) < 300, "{m} {p}: {r}");
+            json_of(&r)
+        };
+        let rights = |uid: &str| {
+            let db = app.db();
+            let role: String = db.query_row("SELECT role FROM users WHERE id=?", [uid], |r| r.get(0)).unwrap();
+            let mut st = db.prepare("SELECT tenant_id FROM tenant_grant WHERE user_id=? ORDER BY tenant_id").unwrap();
+            let t: Vec<i64> = st.query_map([uid], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+            (role, t)
+        };
+        // Quatre façons de quitter le groupe des opérateurs, une par compte.
+        for (i, how) in ["azure", "replace", "all", "put", "delete"].iter().enumerate() {
+            let user: Value = serde_json::from_str(&scim_user_body(&format!("lv{i}@corp.com"), true, &format!("lv{i}"))).unwrap();
+            let uid = send("POST", "/scim/v2/Users".into(), user).await["id"].as_str().unwrap().to_string();
+            { let db = app.db(); db.execute("INSERT INTO tenant_grant(user_id,tenant_id,role,created) VALUES(?,9,'tenant_viewer','')", [&uid]).unwrap(); }
+            let member = json!([{ "value": uid }]);
+            let group = |name: &str| json!({"schemas": [SCHEMA_GROUP], "displayName": format!("{name}{i}"), "members": member});
+            let gid = send("POST", "/scim/v2/Groups".into(), group("Forge Operators ")).await["id"].as_str().unwrap().to_string();
+            assert_eq!(rights(&uid), ("operator".to_string(), vec![1, 9]), "{how}");
+            let path = format!("/scim/v2/Groups/{gid}");
+            let op = |o: Value| json!({"Operations": [o]});
+            match *how {
+                "azure" => { send("PATCH", path, op(json!({"op": "Remove", "path": "members", "value": member}))).await; }
+                "replace" => { send("PATCH", path, op(json!({"op": "replace", "path": "members", "value": []}))).await; }
+                "all" => { send("PATCH", path, op(json!({"op": "remove", "path": "members"}))).await; }
+                "put" => { send("PUT", path, json!({"members": []})).await; }
+                _ => {
+                    let r = http_raw(addr, &body_req("DELETE", &path, "", &bearer_hdr("tok-lv"))).await;
+                    assert_eq!(parse_status(&r), 204, "{r}");
+                }
+            }
+            assert_eq!(rights(&uid), ("viewer".to_string(), vec![9]), "{how}");
+        }
+        assert!(crate::read_ledger_lines(&ledger).iter().any(|e| e["kind"] == "console.rbac.revoke"));
+        let _ = std::fs::remove_file(&ledger);
+    }
+
     // ------------------------------------------------------------------------------------------------
     // 11) UNIT — pure helpers.
     // ------------------------------------------------------------------------------------------------

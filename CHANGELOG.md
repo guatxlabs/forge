@@ -11,6 +11,16 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security — SSO and SCIM: one account, one identity, and rights that go away
+
+- An account is bound to the identity (`sub`) of its first SSO sign-in. Two different addresses could give the
+  same login (`a@b.c` and `a.b@c`), and a reassigned address opened the account of its former owner. Changing
+  the provider or the client id in the configuration renews the binding.
+- An empty `groups` claim lowers the role like a list without a known group. A missing claim changes nothing.
+- Leaving a SCIM group, or deleting it, takes away the role and the tenant access it gave. The answer was 200
+  but nothing was removed. The `remove` form of Azure AD and `replace members` are now applied.
+- Only access granted by a group from this version on is taken away: check older grants once by hand.
+
 ### Security — rights no longer outlive the account or the client that held them
 
 - Deleting an account also deletes its tenant and engagement grants, its notifications and its assignments.

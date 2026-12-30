@@ -880,6 +880,54 @@ byHb5g3JqJSE6WJSuyEQrUob
         let _ = std::fs::remove_file(&ledger);
     }
 
+    /// Un email voisin (`a.b@c` pour `a@b.c`) ou réattribué ne fait pas entrer dans le compte d'un autre.
+    #[tokio::test]
+    async fn an_account_stays_bound_to_its_first_identity() {
+        let ledger = tmp_path("sso-bind-ledger");
+        let app = sso_test_app(&ledger);
+        engage_flag(&app);
+        let (issuer, slot) = spawn_mock_idp().await;
+        set_config(&app, &issuer, vec!["http://localhost/app"], "auto", "viewer", "email");
+        let addr = serve(app.clone()).await;
+        let mut statuses = Vec::new();
+        for (sub, email) in [("id-1", "ana@corp.test"), ("id-2", "ana.corp@test"), ("id-2", "ana@corp.test"), ("id-1", "ana@corp.test")] {
+            let (s, n, _) = start_login(addr, "http://localhost/app").await;
+            *slot.lock().unwrap() = make_id_token(GOOD_PEM, KID, &issuer, "forge-client", sub, email, true, &n, 3600);
+            let r = http_raw(addr, &callback_req(&s, "c")).await;
+            statuses.push((parse_status(&r), cookie_token(&r).is_some()));
+        }
+        assert_eq!(statuses, vec![(302, true), (403, false), (403, false), (302, true)]);
+        let _ = std::fs::remove_file(&ledger);
+    }
+
+    /// `groups: []` est une réponse de l'IdP : elle retire le rôle et les grants que les groupes avaient posés.
+    #[tokio::test]
+    async fn an_empty_groups_claim_takes_rights_away() {
+        let ledger = tmp_path("sso-empty-ledger");
+        let app = sso_test_app(&ledger);
+        engage_flag(&app);
+        let (issuer, slot) = spawn_mock_idp().await;
+        set_config(&app, &issuer, vec!["http://localhost/app"], "auto", "viewer", "sub");
+        let _ = crate::rbac::resolve(&app, &["seed".to_string()]);
+        {
+            let db = app.db();
+            crate::settings_set(&db, "advanced.tenancy", "on").unwrap();
+            db.execute("INSERT INTO rbac_group_map(idp_group,role,tenant_id,tenant_role,created) VALUES('ops','operator',3,'tenant_operator',0)", []).unwrap();
+        }
+        let addr = serve(app.clone()).await;
+        for (groups, role, grants) in [(vec!["ops"], "operator", 1i64), (vec![], "viewer", 0)] {
+            let (s, n, _) = start_login(addr, "http://localhost/app").await;
+            *slot.lock().unwrap() = make_id_token_groups(GOOD_PEM, KID, &issuer, "forge-client", "u-1", "", false, &n, 3600, &groups);
+            assert_eq!(parse_status(&http_raw(addr, &callback_req(&s, "c")).await), 302);
+            let db = app.db();
+            let got: (String, i64) = db.query_row(
+                "SELECT role,(SELECT COUNT(*) FROM tenant_grant WHERE user_id=users.id AND tenant_id=3) FROM users WHERE login='u-1'",
+                [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            assert_eq!(got, (role.to_string(), grants));
+        }
+        let _ = std::fs::remove_file(&ledger);
+    }
+
     // ------------------------------------------------------------------------------------------------
     // 13b) M4 — an OIDC claim colliding with an existing UNMARKED LOCAL login does NOT authenticate as,
     //      nor re-role, that account. Only an explicit SSO binding marker (sso_managed) permits adoption.

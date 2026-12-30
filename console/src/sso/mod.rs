@@ -399,7 +399,7 @@ async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Query<Ha
         Ok(Err(e)) => return err(StatusCode::BAD_GATEWAY, "jwks_fetch_failed", e),
         Err(_) => return err(StatusCode::BAD_GATEWAY, "jwks_fetch_failed", "jwks task join error"),
     };
-    let (sub, email, email_verified, groups) = match validate_id_token(&cfg, &pend.nonce, id_token, &jwks) {
+    let (sub, email, email_verified, asserted_groups) = match validate_id_token(&cfg, &pend.nonce, id_token, &jwks) {
         Ok(x) => x,
         Err(e) => return err(StatusCode::FORBIDDEN, "invalid_id_token", e),
     };
@@ -408,7 +408,8 @@ async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Query<Ha
     // configurable mapping. `role: None` => no matching group => the identity keeps the configured default
     // role (least privilege). NEVER super-admin (not representable in the mapping). Computed here so the
     // AUTO-provisioning role below reflects the group mapping from the very first login.
-    let resolved = crate::rbac::resolve(&app, &groups);
+    let groups_asserted = asserted_groups.is_some();
+    let resolved = crate::rbac::resolve(&app, &asserted_groups.unwrap_or_default());
     let provision_role = resolved.role.clone().unwrap_or_else(|| cfg.default_role.clone());
 
     // Map the OIDC identity to a Forge user (match existing or auto-provision per config). A new account
@@ -432,6 +433,21 @@ async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Query<Ha
     // designated super-admin login is never touched). `cap_operator=false`: an admin-configured group ->
     // admin mapping is honored for an interactive SSO login. No matching group => role stays as-is.
     crate::rbac::apply_to_user(&app, user_id, &login, &resolved, false);
+    if groups_asserted && !crate::tenancy::is_superadmin_login(&app, &login) {
+        let conferred: Vec<i64> = resolved.tenant_grants.iter().map(|(t, _)| *t).collect();
+        let revoked = {
+            let store = app.store();
+            // Compte géré par SCIM : ses groupes font foi là-bas (`scim::groups::resync_member`).
+            if is_scim_managed(&store, user_id) { Ok(Vec::new()) } else { crate::rbac::revoke_stale_idp_grants(&store, user_id, &conferred) }
+        };
+        match revoked {
+            Ok(tids) if !tids.is_empty() => crate::append_console_ledger(
+                &app, "console.rbac.revoke", json!({ "login": login, "tenants": tids, "via": "sso" })),
+            Ok(_) => {}
+            // FAIL-CLOSED : une session ne s'ouvre pas sur des droits que l'IdP vient de retirer.
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "rbac_revoke_failed", e.to_string()),
+        }
+    }
 
     // F6 — STALE-PRIVILEGE DE-PROVISIONING (fail-closed): the IdP asserted a groups claim on this login but
     // NONE mapped to a role (e.g. an admin group was removed at the IdP). `apply_to_user` leaves the role
@@ -439,7 +455,7 @@ async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Query<Ha
     // configured default role — but ONLY when (a) the account is SSO-managed (never a local admin who never
     // logged in via SSO), (b) it is not a designated super-admin, and (c) this strictly LOWERS privilege
     // (never an accidental upgrade). No groups claim at all => leave the role as-is (the IdP asserted nothing).
-    if resolved.role.is_none() && !groups.is_empty() && !crate::tenancy::is_superadmin_login(&app, &login) {
+    if resolved.role.is_none() && groups_asserted && !crate::tenancy::is_superadmin_login(&app, &login) {
         let default_role = crate::validate_role(&cfg.default_role).unwrap_or_else(|_| "viewer".to_string());
         let downgrade: Option<String> = {
             let store = app.store();
@@ -670,7 +686,7 @@ fn validate_id_token(
     expected_nonce: &str,
     token: &str,
     jwks: &Value,
-) -> Result<(String, String, bool, Vec<String>), String> {
+) -> Result<(String, String, bool, Option<Vec<String>>), String> {
     use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 
     // Header: enforce RS256 (asymmetric, JWKS). Reject `none`/HS* to prevent alg-confusion downgrades.
@@ -787,6 +803,7 @@ fn map_user(app: &App, cfg: &SsoConfig, sub: &str, email: &str, email_verified: 
             // an IdP claim can never hijack a plain local account; only an account the IdP already OWNS
             // (via SSO or SCIM provisioning) can be signed into via SSO.
             if is_sso_managed(&store, id) || is_scim_managed(&store, id) {
+                bind_identity(&store, cfg, id, sub, &login)?;
                 return Ok((id, login, false));
             }
             return Err(format!(
@@ -817,10 +834,38 @@ fn map_user(app: &App, cfg: &SsoConfig, sub: &str, email: &str, email_verified: 
         let id = store
             .query_row("SELECT id FROM users WHERE login=?", &crate::sql_params![&login], |r| r.get_i64(0))
             .map_err(|e| format!("provision lookup failed: {e}"))?;
+        bind_identity(&store, cfg, id, sub, &login)?;
         drop(store);
         (id, inserted)
     };
     Ok((id, login, inserted > 0))
+}
+
+/// Lie le compte à l'identité IdP (`sub`) de sa PREMIÈRE connexion, puis refuse toute autre. Le login est
+/// dérivé avec perte (`a@b.c` et `a.b@c` donnent `a.b.c`, coupé à 64 caractères) et un email se réattribue :
+/// il ne suffit pas à prouver que c'est la même personne. La liaison vaut pour un couple issuer + client :
+/// si l'admin change de fournisseur, les `sub` changent tous et la liaison se refait.
+fn bind_identity(store: &crate::store::Store, cfg: &SsoConfig, user_id: i64, sub: &str, login: &str) -> Result<(), String> {
+    let provider = format!("{}|{}", cfg.issuer.trim_end_matches('/'), cfg.client_id);
+    let known: Option<(String, String)> = store
+        .query_opt("SELECT provider,subject FROM sso_identity WHERE user_id=?", &crate::sql_params![user_id], |r| Ok((r.get_str(0)?, r.get_str(1)?)))
+        .map_err(|e| format!("identity lookup failed: {e}"))?;
+    match known {
+        Some((p, s)) if p == provider => {
+            if s == sub {
+                return Ok(());
+            }
+            Err(format!("account '{login}' is bound to another identity of this provider: refusing to sign in as it (fail-closed; an admin must delete and re-create the account to hand it over)"))
+        }
+        _ => store
+            .execute(
+                "INSERT INTO sso_identity(user_id,provider,subject) VALUES(?,?,?)
+                 ON CONFLICT(user_id) DO UPDATE SET provider=excluded.provider, subject=excluded.subject",
+                &crate::sql_params![user_id, provider, sub],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("identity binding failed: {e}")),
+    }
 }
 
 /// Derive a Forge login (`[A-Za-z0-9._-]{1,64}`, no leading `-`) from an OIDC claim. Lowercases, maps `@`
@@ -907,7 +952,9 @@ fn ensure_schema(store: &crate::store::Store) {
                created BIGINT NOT NULL,
                expires BIGINT NOT NULL);
              CREATE TABLE IF NOT EXISTS sso_managed(
-               user_id BIGINT PRIMARY KEY);",
+               user_id BIGINT PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS sso_identity(
+               user_id BIGINT PRIMARY KEY, provider TEXT NOT NULL, subject TEXT NOT NULL);",
         );
         let _ = store.execute("DELETE FROM sso_pending WHERE expires <= ?", &crate::sql_params![crate::now_epoch()]);
         return;
@@ -923,7 +970,9 @@ fn ensure_schema(store: &crate::store::Store) {
            created INTEGER NOT NULL,
            expires INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS sso_managed(
-           user_id INTEGER PRIMARY KEY);",
+           user_id INTEGER PRIMARY KEY);
+         CREATE TABLE IF NOT EXISTS sso_identity(
+           user_id INTEGER PRIMARY KEY, provider TEXT NOT NULL, subject TEXT NOT NULL);",
     );
     let _ = store.execute("DELETE FROM sso_pending WHERE expires <= ?", &crate::sql_params![crate::now_epoch()]);
 }

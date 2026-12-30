@@ -128,6 +128,8 @@ pub(super) async fn group_patch(State(app): State<App>, headers: HeaderMap, Path
     // PUT replace: full members list. PATCH: Operations add/remove members.
     let mut added = 0usize;
     let mut removed = 0usize;
+    // Membres sortis du groupe : leurs droits sont recalculés sur les groupes qui leur RESTENT.
+    let mut touched: Vec<i64> = Vec::new();
     if let Some(members) = doc.get("members").and_then(|m| m.as_array()) {
         // PUT-style full replace of membership. FAIL-CLOSED + TRANSACTIONAL (L7): the membership wipe runs in
         // a `with_tx` and its Result is MATCHED — a DB error ROLLS BACK and 500s BEFORE any re-add or the
@@ -135,6 +137,7 @@ pub(super) async fn group_patch(State(app): State<App>, headers: HeaderMap, Path
         // swallowed `let _ = …execute()`). Mirrors the group_delete tx pattern.
         {
             let store = app.store();
+            touched.extend(members_of(&store, gid));
             if let Err(e) = store.with_tx(|tx| {
                 tx.execute("DELETE FROM scim_group_member WHERE group_id=?", &crate::sql_params![gid])?;
                 Ok(())
@@ -161,7 +164,13 @@ pub(super) async fn group_patch(State(app): State<App>, headers: HeaderMap, Path
             match action.as_str() {
                 "add" | "replace" => {
                     if let Some(arr) = vals.and_then(|v| v.as_array()) {
-                        for uid in arr.iter().filter_map(member_id_of) {
+                        let wanted: Vec<i64> = arr.iter().filter_map(member_id_of).collect();
+                        // RFC 7644 §3.5.2.3 : `replace members` remplace la liste ENTIÈRE.
+                        if action == "replace" && path.eq_ignore_ascii_case("members") {
+                            let store = app.store();
+                            remove_uids.extend(members_of(&store, gid).into_iter().filter(|u| !wanted.contains(u)));
+                        }
+                        for uid in wanted {
                             if let Err(e) = add_member(&app, gid, uid, &role) {
                                 return scim_err(StatusCode::INTERNAL_SERVER_ERROR, format!("member add failed: {e}"), None);
                             }
@@ -176,9 +185,15 @@ pub(super) async fn group_patch(State(app): State<App>, headers: HeaderMap, Path
                 }
                 "remove" => {
                     // path like: members[value eq "42"]  → extract the id.
-                    if let Some(uid) = extract_member_path_id(path).or_else(|| vals.and_then(member_id_of)) {
+                    if let Some(uid) = extract_member_path_id(path) {
                         remove_uids.push(uid);
-                        removed += 1;
+                    } else if let Some(arr) = vals.and_then(|v| v.as_array()) {
+                        remove_uids.extend(arr.iter().filter_map(member_id_of)); // forme d'Azure AD
+                    } else if let Some(uid) = vals.and_then(member_id_of) {
+                        remove_uids.push(uid);
+                    } else if path.eq_ignore_ascii_case("members") {
+                        let store = app.store();
+                        remove_uids.extend(members_of(&store, gid)); // `remove members` sans valeur : tous
                     }
                 }
                 _ => {}
@@ -188,6 +203,7 @@ pub(super) async fn group_patch(State(app): State<App>, headers: HeaderMap, Path
     // Apply all membership removals ATOMICALLY (L7): one `with_tx`, each DELETE's Result MATCHED — a partial
     // failure ROLLS BACK (no inconsistent membership) and 500s BEFORE the ledger (no false `success`
     // attestation of a removal that never landed). Was a swallowed `let _ = app.store().execute()`.
+    removed += remove_uids.len();
     if !remove_uids.is_empty() {
         let store = app.store();
         if let Err(e) = store.with_tx(|tx| {
@@ -198,6 +214,10 @@ pub(super) async fn group_patch(State(app): State<App>, headers: HeaderMap, Path
         }) {
             return scim_err(StatusCode::INTERNAL_SERVER_ERROR, format!("membership remove failed: {e}"), None);
         }
+    }
+    touched.extend(remove_uids);
+    if let Err(e) = resync_members(&app, touched) {
+        return scim_err(StatusCode::INTERNAL_SERVER_ERROR, format!("rights update failed: {e}"), None);
     }
     {
         let store = app.store();
@@ -223,12 +243,13 @@ pub(super) async fn group_delete(State(app): State<App>, headers: HeaderMap, Pat
         Some(n) => n,
         None => return scim_err(StatusCode::NOT_FOUND, "group not found", None),
     };
-    {
+    let former = {
         let store = app.store();
         ensure_schema(&store);
         if store.query_row("SELECT 1 FROM scim_group WHERE id=?", &crate::sql_params![gid], |_| Ok(())).is_err() {
             return scim_err(StatusCode::NOT_FOUND, "group not found", None);
         }
+        let former = members_of(&store, gid);
         // FAIL-CLOSED + ATOMIQUE : membres + groupe supprimés tout-ou-rien. Un échec -> ROLLBACK + 500 AVANT
         // le ledger `console.scim.group.delete` (sinon il attesterait une suppression jamais appliquée).
         if let Err(e) = store.with_tx(|tx| {
@@ -238,9 +259,75 @@ pub(super) async fn group_delete(State(app): State<App>, headers: HeaderMap, Pat
         }) {
             return scim_err(StatusCode::INTERNAL_SERVER_ERROR, format!("delete failed: {e}"), None);
         }
+        former
+    };
+    if let Err(e) = resync_members(&app, former) {
+        return scim_err(StatusCode::INTERNAL_SERVER_ERROR, format!("rights update failed: {e}"), None);
     }
     crate::append_console_ledger(&app, "console.scim.group.delete", json!({ "actor": "scim", "group_id": gid }));
     (StatusCode::NO_CONTENT, ()).into_response()
+}
+
+fn members_of(store: &crate::store::Store, gid: i64) -> Vec<i64> {
+    store
+        .query("SELECT user_id FROM scim_group_member WHERE group_id=?", &crate::sql_params![gid], |r| r.get_i64(0))
+        .unwrap_or_default()
+}
+
+/// Grants de tenant conférés par UN groupe SCIM : le mapping configuré, sinon le tenant #1 selon le rôle.
+fn grants_of_group(app: &App, display: &str, role: &str) -> Vec<(i64, String)> {
+    let mapped = crate::rbac::scim_tenant_grants_for_group(app, display);
+    if mapped.is_empty() {
+        return vec![(1i64, if role == "operator" { "tenant_operator" } else { "tenant_viewer" }.to_string())];
+    }
+    mapped
+}
+
+/// Recalcule les droits de comptes SORTIS d'un groupe, d'après les groupes qui leur restent. Sans cela, un
+/// retrait côté IdP était accusé mais ne retirait rien. Ne fait que BAISSER ; mêmes bornes que `add_member`
+/// (compte SCIM seulement, ni admin, ni super-admin). Un grant donné à la main par un admin est conservé.
+fn resync_members(app: &App, mut uids: Vec<i64>) -> Result<(), String> {
+    uids.sort_unstable();
+    uids.dedup();
+    let fallback = default_role(app);
+    for uid in uids {
+        let (login, current, groups) = {
+            let store = app.store();
+            let Ok((login, current)) = store.query_row(
+                "SELECT u.login,u.role FROM users u JOIN scim_user s ON s.user_id=u.id WHERE u.id=? AND u.role != 'admin'",
+                &crate::sql_params![uid],
+                |r| Ok((r.get_str(0)?, r.get_str(1)?)),
+            ) else { continue };
+            let groups = store
+                .query(
+                    "SELECT g.display_name,g.role FROM scim_group g JOIN scim_group_member m ON m.group_id=g.id WHERE m.user_id=?",
+                    &crate::sql_params![uid],
+                    |r| Ok((r.get_str(0)?, r.get_str(1)?)),
+                )
+                .map_err(|e| e.to_string())?;
+            drop(store);
+            (login, current, groups)
+        };
+        if crate::tenancy::is_superadmin_login(app, &login) {
+            continue;
+        }
+        let role = groups.iter().map(|(_, r)| r.clone()).max_by_key(|r| crate::role_rank(r)).unwrap_or_else(|| fallback.clone());
+        let conferred: Vec<i64> = groups.iter().flat_map(|(d, r)| grants_of_group(app, d, r)).map(|(t, _)| t).collect();
+        let lowered = crate::role_rank(&role) < crate::role_rank(&current);
+        let revoked = {
+            let store = app.store();
+            if lowered {
+                store.execute("UPDATE users SET role=? WHERE id=?", &crate::sql_params![&role, uid]).map_err(|e| e.to_string())?;
+            }
+            crate::rbac::revoke_stale_idp_grants(&store, uid, &conferred).map_err(|e| e.to_string())?
+        };
+        if lowered || !revoked.is_empty() {
+            crate::append_console_ledger(app, "console.rbac.revoke", json!({
+                "login": login, "from": current, "to": if lowered { &role } else { &current }, "tenants": revoked, "via": "scim",
+            }));
+        }
+    }
+    Ok(())
 }
 
 /// Add a user to a group and apply the group's SCOPED role. Bounded: only viewer|operator, and only to a
@@ -256,19 +343,19 @@ pub(super) async fn group_delete(State(app): State<App>, headers: HeaderMap, Pat
 fn add_member(app: &App, gid: i64, uid: i64, role: &str) -> Result<(), String> {
     // Resolve advanced state + this group's CONFIGURABLE tenant grant BEFORE taking the db guard below.
     // Both read the db mutex; computing them up front avoids re-locking the (non-reentrant) guard while it
-    // is held (`app.db()` returns a MutexGuard). `mapped_grant` (clamped to tenant_operator for SCIM) comes
+    // is held (`app.db()` returns a MutexGuard). `grants` (clamped to tenant_operator for SCIM) comes
     // from the advanced-RBAC group mapping; when unconfigured it is None => the legacy default (a scoped
     // grant on the default tenant #1) applies, byte-identical to before.
     let tenancy_on = crate::tenancy::enabled(app);
-    let mapped_grant = if tenancy_on {
+    let grants = if tenancy_on {
         let display: String = {
             let store = app.store();
             store.query_row("SELECT display_name FROM scim_group WHERE id=?", &crate::sql_params![gid], |r| r.get_str(0))
                 .unwrap_or_default()
         };
-        crate::rbac::scim_tenant_grants_for_group(app, &display).into_iter().next()
+        grants_of_group(app, &display, role)
     } else {
-        None
+        Vec::new()
     };
 
     // Resolve the target login + SCIM-provisioned status in a SHORT-LIVED store scope, dropped BEFORE the
@@ -312,18 +399,8 @@ fn add_member(app: &App, gid: i64, uid: i64, role: &str) -> Result<(), String> {
             .map_err(|e| format!("re-role failed: {e}"))?;
         // Scoped tenant-grant when tenancy is engaged: the group's mapped grant (clamped to tenant_operator
         // — never tenant_admin via SCIM) if configured, else the default tenant #1 grant derived from role.
-        if tenancy_on {
-            let (tid, trole) = mapped_grant.clone().unwrap_or_else(|| {
-                (1i64, if role == "operator" { "tenant_operator".to_string() } else { "tenant_viewer".to_string() })
-            });
-            store
-                .execute(
-                    "INSERT INTO tenant_grant(user_id,tenant_id,role,created)
-                     VALUES(?,?,?,datetime('now'))
-                     ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=excluded.role",
-                    &crate::sql_params![uid, tid, trole],
-                )
-                .map_err(|e| format!("tenant grant failed: {e}"))?;
+        for (tid, trole) in &grants {
+            crate::rbac::land_idp_grant(&store, uid, *tid, trole).map_err(|e| format!("tenant grant failed: {e}"))?;
         }
     }
     Ok(())

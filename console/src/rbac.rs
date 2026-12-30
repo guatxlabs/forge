@@ -81,7 +81,9 @@ fn ensure_schema(store: &crate::store::Store) {
                role        TEXT NOT NULL,
                tenant_id   BIGINT,
                tenant_role TEXT,
-               created     BIGINT NOT NULL DEFAULT 0);",
+               created     BIGINT NOT NULL DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS rbac_idp_grant(
+               user_id BIGINT NOT NULL, tenant_id BIGINT NOT NULL, UNIQUE(user_id, tenant_id));",
         );
         return;
     }
@@ -91,7 +93,9 @@ fn ensure_schema(store: &crate::store::Store) {
            role        TEXT NOT NULL,
            tenant_id   INTEGER,
            tenant_role TEXT,
-           created     INTEGER NOT NULL DEFAULT 0);",
+           created     INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS rbac_idp_grant(
+           user_id INTEGER NOT NULL, tenant_id INTEGER NOT NULL, UNIQUE(user_id, tenant_id));",
     );
 }
 
@@ -361,12 +365,7 @@ pub(crate) fn apply_to_user(
         if tenancy_on {
             for (tid, trole) in &resolved.tenant_grants {
                 let trole = clamp_tenant_role(trole, cap_operator);
-                if store.execute(
-                    "INSERT INTO tenant_grant(user_id,tenant_id,role,created)
-                     VALUES(?,?,?,datetime('now'))
-                     ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=excluded.role",
-                    &crate::sql_params![user_id, *tid, trole],
-                ).is_ok() {
+                if land_idp_grant(&store, user_id, *tid, &trole).is_ok() {
                     n_grants += 1;
                 }
             }
@@ -385,6 +384,43 @@ pub(crate) fn apply_to_user(
         );
     }
     applied_role
+}
+
+/// Pose un grant de tenant venu de l'IdP. S'il n'existait pas, il est MARQUÉ (`rbac_idp_grant`) : lui seul
+/// pourra être retiré quand le groupe disparaît, jamais un grant accordé à la main par un admin.
+pub(crate) fn land_idp_grant(store: &crate::store::Store, user_id: i64, tenant_id: i64, role: &str) -> crate::store::StoreResult<()> {
+    ensure_schema(store);
+    let existed = store
+        .query_row("SELECT 1 FROM tenant_grant WHERE user_id=? AND tenant_id=?", &crate::sql_params![user_id, tenant_id], |_| Ok(()))
+        .is_ok();
+    store.execute(
+        "INSERT INTO tenant_grant(user_id,tenant_id,role,created)
+         VALUES(?,?,?,datetime('now'))
+         ON CONFLICT(user_id,tenant_id) DO UPDATE SET role=excluded.role",
+        &crate::sql_params![user_id, tenant_id, role],
+    )?;
+    if !existed {
+        store.execute(
+            "INSERT INTO rbac_idp_grant(user_id,tenant_id) VALUES(?,?) ON CONFLICT DO NOTHING",
+            &crate::sql_params![user_id, tenant_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Retire les grants posés par l'IdP que les groupes ACTUELS ne confèrent plus. Renvoie les tenants retirés.
+pub(crate) fn revoke_stale_idp_grants(store: &crate::store::Store, user_id: i64, conferred: &[i64]) -> crate::store::StoreResult<Vec<i64>> {
+    ensure_schema(store);
+    let stale: Vec<i64> = store
+        .query("SELECT tenant_id FROM rbac_idp_grant WHERE user_id=?", &crate::sql_params![user_id], |r| r.get_i64(0))?
+        .into_iter()
+        .filter(|t| !conferred.contains(t))
+        .collect();
+    for tid in &stale {
+        store.execute("DELETE FROM tenant_grant WHERE user_id=? AND tenant_id=?", &crate::sql_params![user_id, *tid])?;
+        store.execute("DELETE FROM rbac_idp_grant WHERE user_id=? AND tenant_id=?", &crate::sql_params![user_id, *tid])?;
+    }
+    Ok(stale)
 }
 
 // ============================================================================================
@@ -437,11 +473,11 @@ fn tenant_rank(r: &str) -> i32 {
 
 /// Extract the OIDC `groups` claim as a list of strings. Accepts an array of strings (the common
 /// case) or a single string; anything else yields an empty list (fail-closed => least privilege).
-pub(crate) fn groups_from_claims(claims: &Value) -> Vec<String> {
+pub(crate) fn groups_from_claims(claims: &Value) -> Option<Vec<String>> {
     match claims.get("groups") {
-        Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect(),
-        Some(Value::String(s)) => vec![s.clone()],
-        _ => Vec::new(),
+        Some(Value::Array(a)) => Some(a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()),
+        Some(Value::String(s)) => Some(vec![s.clone()]),
+        _ => None,
     }
 }
 
@@ -645,10 +681,11 @@ mod tests {
 
     #[test]
     fn groups_claim_parsing() {
-        assert_eq!(groups_from_claims(&json!({"groups":["a","b"]})), vec!["a".to_string(), "b".to_string()]);
-        assert_eq!(groups_from_claims(&json!({"groups":"solo"})), vec!["solo".to_string()]);
-        assert!(groups_from_claims(&json!({"groups":123})).is_empty());
-        assert!(groups_from_claims(&json!({})).is_empty());
+        assert_eq!(groups_from_claims(&json!({"groups":["a","b"]})), Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(groups_from_claims(&json!({"groups":[]})), Some(vec![]), "liste vide : affirmée par l'IdP");
+        assert_eq!(groups_from_claims(&json!({"groups":"solo"})), Some(vec!["solo".to_string()]));
+        assert!(groups_from_claims(&json!({"groups":123})).is_none());
+        assert!(groups_from_claims(&json!({})).is_none());
     }
 
     #[test]
