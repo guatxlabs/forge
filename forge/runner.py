@@ -411,7 +411,7 @@ def tool(binary, docker_image=None, args=None, prefer_docker=False, timeout=None
     et l'engine passe à la SUIVANTE. Voir `_spawn_and_wait`.
 
     `env` (optionnel) : environnement COMPLET du process enfant (dict). None (défaut) -> l'enfant
-    HÉRITE de l'environnement courant (comportement historique, byte-identique). Un appelant qui doit
+    HÉRITE de l'environnement courant. Dans les deux cas `tool_env` en retire les variables privées. Un appelant qui doit
     marquer/isoler l'enfant (cf. `_daemon_reap.reaping_env` : HOME privé + FORGE_RUN_MARKER pour reaper
     un daemon fuité) passe un dict `os.environ`-dérivé — jamais un env partiel (PATH doit rester).
 
@@ -449,6 +449,20 @@ def tool(binary, docker_image=None, args=None, prefer_docker=False, timeout=None
     return _spawn_and_wait(cmd, timeout, env, container=container)
 
 
+#: Préfixes des variables de Forge et de ses connecteurs. Elles portent les clés de la console (base,
+#: chiffrement des champs, jetons, mots de passe) : un outil externe n'a rien à en faire.
+_PRIVATE_ENV_PREFIXES = ("FORGE_", "BURP_", "MSF_RPC_", "PLUME_", "ANTHROPIC_", "OPENAI_")
+#: Marqueurs par lesquels Forge retrouve les processus qu'un outil laisse derrière lui.
+_ENV_MARKERS = frozenset({"FORGE_RUN_MARKER", "FORGE_ENGINE_SPAWN"})
+
+
+def tool_env(env=None):
+    """Environnement remis à un outil externe : celui de Forge, moins ses variables privées."""
+    base = os.environ if env is None else env
+    return {k: v for k, v in base.items()
+            if k in _ENV_MARKERS or not k.upper().startswith(_PRIVATE_ENV_PREFIXES)}
+
+
 def _spawn_and_wait(cmd, timeout, env, container=None):
     """Lance `cmd` (argv FIXE, NO-SHELL) dans son PROPRE groupe de process (`start_new_session=True`) et
     BORNE son runtime à `timeout`s. Retourne (rc, stdout, stderr) ; 124 si timeout ; 1 sur erreur de
@@ -473,7 +487,7 @@ def _spawn_and_wait(cmd, timeout, env, container=None):
     with _PROC_GATE:                                            # slot borné (garde-fou mémoire) — relâché en __exit__
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    text=True, env=env, start_new_session=True)
+                                    text=True, env=tool_env(env), start_new_session=True)
         except Exception as e:  # noqa: BLE001
             return (1, "", f"erreur d'exécution: {e!r}")
         # ENREGISTRE le groupe de l'outil (pgid == pid : leader de sa session) pour qu'un cancel/watchdog

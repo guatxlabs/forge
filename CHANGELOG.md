@@ -11,6 +11,12 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security — external tools no longer receive Forge's own secrets
+
+A launched tool used to inherit the whole environment of the engine, including the console's token, database
+address and encryption keys. Variables that start with `FORGE_`, `BURP_`, `MSF_RPC_`, `PLUME_`, `ANTHROPIC_`
+or `OPENAI_` are now removed, except the two markers used to stop leftover processes.
+
 ### Security — nothing leaves the scope through the way a target or an argument is written
 
 - A range such as `203.0.113.1/16` was judged on its first address only. It must now fit entirely in the
