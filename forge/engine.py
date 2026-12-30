@@ -1823,11 +1823,12 @@ class Engine:
     def _inject_scope_context(self, actions: "Iterable[Action]") -> None:
         """Pose le PÉRIMÈTRE dans les actions qui dérivent des hôtes ou des URLs — SOURCE UNIQUE de la
         campagne et de `run()`. Sans lui, un module de découverte écarte tout ce qu'il trouve, et un
-        oracle à URLs dérivées perd son contrôle de périmètre par URL. Idempotent (`setdefault`)."""
+        oracle à URLs dérivées perd son contrôle de périmètre par URL. Le périmètre de l'engagement FAIT
+        FOI : un `in_scope` arrivé par les params de module est écrasé, jamais suivi. Idempotent."""
         for a in actions:
             if a.kind in _SCOPE_INJECT_KINDS:
-                a.params.setdefault("in_scope", self.scope.in_scope)
-                a.params.setdefault("out_scope", self.scope.out_scope)
+                a.params["in_scope"] = self.scope.in_scope
+                a.params["out_scope"] = self.scope.out_scope
 
     def _inject_rate_context(self, actions: "Iterable[Action]") -> None:
         """Pose le DÉBIT de l'engagement dans `action.params` — SOURCE UNIQUE des deux chemins.

@@ -11,7 +11,8 @@ from .registry import register, Module
 from .oracle import Oracle
 from .. import blindness as _blind
 from .. import runner
-from .toolspec import FlagAllowlistMixin, check_extra_args, safe_value
+from .. import session
+from .toolspec import FlagAllowlistMixin, check_extra_args, safe_value, single_url
 # Découverte de service (host:port chaînable) — SOURCE UNIQUE partagée avec les wrappers spec-driven
 # (naabu/masscan via toolspec.py). recon.nmap/httpx y émettent leurs `host:port` EXACTEMENT comme avant.
 from ._discovery import (
@@ -109,6 +110,27 @@ def _nmap_all_open_ports(out):
     return [m.group(1) for m in _NMAP_OPEN_PORT_RX.finditer(out or "")]
 
 
+#: Catégories de scripts nmap qui attaquent, saturent, ou envoient des données à un tiers.
+_HIGH_IMPACT_SCRIPTS = "dos or exploit or brute or fuzzer or malware or external"
+
+
+def _bound_scripts(argv):
+    """Retire de chaque `--script` les catégories à fort impact quand l'engagement n'autorise pas
+    l'exploitation : `recon.nmap` est classé reconnaissance, `--script exploit` ne doit pas en faire un
+    module d'attaque. Un script donné par CHEMIN est écarté aussi (code local arbitraire). Sans scope lié
+    (développement), argv inchangé. Pur."""
+    scope = getattr(session.current(), "scope", None)
+    if scope is None or getattr(scope, "allow_exploit", False):
+        return argv
+    out = list(argv)
+    for i, tok in enumerate(out[:-1]):
+        if tok == "--script":
+            names = [n.strip() for n in out[i + 1].split(",") if n.strip()]
+            names = [n for n in names if safe_value(n) and "/" not in n and not n.endswith(".nse")]
+            out[i + 1] = ",".join(f"({n}) and not ({_HIGH_IMPACT_SCRIPTS})" for n in names or ["safe"])
+    return out
+
+
 def _path_argval(val):
     """True si `val` est une valeur de CHEMIN/EXTENSION sûre à passer à un drapeau (-path/-e) : chaîne
     non vide, ne COMMENCE PAS par '-' (anti option-smuggling), sans NUL ni espace. AUTORISE '/' et '.'
@@ -181,7 +203,7 @@ class HttpxFingerprint(FlagAllowlistMixin, Module):
         # un appelant qui court-circuite le moteur (test, script) ne doit pas déclencher 92,6 Mio de
         # téléchargement sans l'avoir demandé.
         egress_ok = bool(p.get("_egress_allowed"))
-        argv = ["-u", action.target, "-silent", "-status-code", "-title", "-json", "-no-color"]
+        argv = ["-u", single_url(action.target), "-silent", "-status-code", "-title", "-json", "-no-color"]
         if egress_ok:
             argv.insert(5, "-tech-detect")        # même position -> argv BYTE-IDENTIQUE si autorisé
         threads = p.get("threads")
@@ -198,7 +220,7 @@ class HttpxFingerprint(FlagAllowlistMixin, Module):
         # ESSENTIEL (anti option-smuggling : refus si commence par '-', NUL ou espace) mais on autorise '/'.
         if _path_argval(paths):
             argv += ["-path", str(paths)]
-        _, extra = check_extra_args(p.get("extra_args"), self.FLAG_ALLOWLIST)  # tokens VALIDÉS (fire gate en amont)
+        _, extra = check_extra_args(p.get("extra_args"), self.FLAG_ALLOWLIST, self.BIN)  # tokens VALIDÉS (fire gate en amont)
         if not egress_ok:
             # L'ALLOWLIST N'EST PAS LA PORTE D'EGRESS : `-tech-detect` y figure légitimement (c'est un
             # drapeau sûr du point de vue option-smuggling). Le laisser passer par `extra_args`
@@ -308,8 +330,9 @@ class NmapServices(FlagAllowlistMixin, Module):
         rate = _rate_flag(p)                              # débit -> --max-rate <n> (opt-in ; absent = rien)
         if rate is not None:
             argv += ["--max-rate", str(rate)]
-        _, extra = check_extra_args(p.get("extra_args"), self.FLAG_ALLOWLIST)  # tokens VALIDÉS (fire gate en amont)
+        _, extra = check_extra_args(p.get("extra_args"), self.FLAG_ALLOWLIST, self.BIN)  # tokens VALIDÉS (fire gate en amont)
         argv += extra
+        argv = _bound_scripts(argv)
         argv.append(action.target)                            # cible en POSITIONNEL (dernier)
         return argv
 
@@ -330,6 +353,9 @@ class NmapServices(FlagAllowlistMixin, Module):
         # GARDE-FOU anti-injection d'argument : cible positionnelle commençant par '-' -> refus fail-closed.
         if str(action.target).startswith("-"):
             return self._refuse(action, "cible positionnelle ambiguë (commence par '-')")
+        # nmap lit `hôte/24` comme les 256 voisins de l'hôte, que le périmètre n'a pas vus.
+        if re.fullmatch(r"[^/]*[^/0-9.:][^/]*/[0-9]{1,3}", str(action.target)) and ":" not in action.target:
+            return self._refuse(action, "cible de la forme hôte/N, que nmap étend à toute une plage")
         # EXTRA_ARGS gouvernés : un drapeau libre hors allowlist (ou non-liste) -> refus fail-closed.
         if (refused := self.gate_extra_args(action)):
             return refused

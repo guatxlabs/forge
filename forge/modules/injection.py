@@ -291,6 +291,8 @@ class PathTraversal(InjectionOracle):
     def fire(self, action):
         if not self._in_scope(action, action.target):
             return [self._scope_refused(action)]
+        if action.params.get("read_url") and not self._in_scope(action, str(action.params["read_url"])):
+            return [self._scope_refused(action)]              # la relecture part elle aussi sur le réseau
         param = action.params.get("param")
         marker = action.params.get("canary_marker")
         method = str(action.params.get("method", "GET")).upper()
@@ -611,7 +613,7 @@ class SqliProbe(FlagAllowlistMixin, InjectionOracle):
                           "La détection native reste la source de vérité. Installer sqlmap pour activer."),
                 poc=self.dry(action))
         # EXTRA_ARGS gouvernés : un drapeau sqlmap libre hors allowlist (ou non-liste) -> refus fail-closed.
-        bad_extra, extra = check_extra_args(action.params.get("extra_args"), self.FLAG_ALLOWLIST)
+        bad_extra, extra = check_extra_args(action.params.get("extra_args"), self.FLAG_ALLOWLIST, "sqlmap")
         if bad_extra is not None:
             return self.degraded(
                 target=url, title="sqli.probe — corroboration sqlmap refusée (argument libre hors allowlist)",

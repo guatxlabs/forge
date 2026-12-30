@@ -59,6 +59,9 @@ class ScopeGuardMixin:
         """(enforce, Scope) reconstruit depuis le périmètre injecté par l'engine (in_scope/out_scope
         dans action.params). `enforce` distingue « périmètre fourni » (production) de « appelé sans
         scope » (dev/test) — sans scope on n'élargit jamais le périmètre (permissif dev, gate ROE amont)."""
+        bound = getattr(_session.current(), "scope", None)
+        if bound is not None:                     # scope gouverné lié par l'engine : lui seul fait foi
+            return True, bound
         enforce = "in_scope" in action.params or "out_scope" in action.params
         sc = Scope({"in_scope": action.params.get("in_scope", []),
                     "out_scope": action.params.get("out_scope", [])})

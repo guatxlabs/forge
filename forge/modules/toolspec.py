@@ -30,7 +30,9 @@ INVARIANTS (jamais affaiblis — hérités des modules natifs, prouvés par les 
 Zéro dépendance (stdlib) — cohérent avec le cœur Forge.
 """
 import json
+import os
 import re
+import stat
 
 from . import _daemon_reap
 from . import _discovery
@@ -247,6 +249,12 @@ def _url(target):
     return s if "://" in s else "http://" + s
 
 
+def single_url(url):
+    """L'URL pour un outil dont le drapeau de cible est une LISTE (`-u a,b` : nuclei, httpx, katana). La
+    virgule d'un chemin découvert sur la cible y ouvrirait une seconde cible : elle est encodée."""
+    return str(url).replace(",", "%2C")
+
+
 def _resolve_placeholder(body, ctx):
     """Résout le CORPS d'un placeholder `{...}`. Renvoie une str, ou `_MISSING` (placeholder requis
     manquant / inconnu -> le token sera abandonné). Pur, ne lève jamais."""
@@ -304,7 +312,9 @@ def unsafe_positional_target(spec, target, params=None):
     ctx = {"target": target, "params": params or {}}
 
     def _scan(tokens):
+        prev = ""
         for t in tokens:
+            before, prev = prev, t if isinstance(t, str) else ""
             if isinstance(t, (list, tuple)):
                 r = _scan(t)
                 if r is not None:
@@ -312,6 +322,10 @@ def unsafe_positional_target(spec, target, params=None):
             elif isinstance(t, str) and t.strip() in _POSITIONAL_TARGET_TOKENS:
                 val = _resolve_placeholder(t.strip()[1:-1], ctx)   # corps du placeholder (sans les {})
                 if isinstance(val, str) and val.startswith("-"):
+                    return val
+            elif isinstance(t, str) and t.startswith("{param:") and not before.startswith("-"):
+                val = _resolve_token(t, ctx)                  # param POSITIONNEL (type d'enregistrement dig)
+                if val is not None and val.startswith("-"):
                     return val
         return None
 
@@ -328,37 +342,125 @@ def _looks_like_flag(tok):
     return len(t) >= 2 and t.startswith("-")
 
 
-def check_extra_args(extra, allowlist):
+#: Drapeaux qui consomment UNE valeur, par binaire. Une valeur libre n'est admise qu'ici : après un
+#: drapeau booléen (ou seule), elle deviendrait un opérande, donc une CIBLE jamais vue par le périmètre.
+VALUE_FLAGS = {
+    "nmap": ("-p", "--top-ports", "--script", "--max-rate", "--scan-delay", "--min-rate"),
+    "nuclei": ("-severity", "-t", "-tags", "-etags", "-itags", "-rl", "-c", "-timeout", "-retries"),
+    "httpx": ("-rl", "-t", "-threads", "-mc", "-fc", "-path", "-timeout", "-retries", "-x"),
+    "ffuf": ("-mc", "-fc", "-ms", "-fs", "-mw", "-fw", "-ml", "-fl", "-mr", "-fr", "-e", "-t", "-rate",
+             "-timeout", "-p", "-recursion-depth", "-H", "-X", "-w"),
+    "subfinder": ("-sources", "-rl", "-timeout", "-max-time"),
+    "amass": ("-timeout", "-max-depth", "-rqps"),
+    "dnsx": ("-rl", "-t", "-retry", "-w", "-r"),
+    "naabu": ("-p", "-top-ports", "-rate", "-c", "-retries", "-timeout", "-warm-up-time"),
+    "katana": ("-d", "-rl", "-c", "-p", "-ct", "-kf"),
+    "gau": ("--threads", "--providers", "--blacklist", "--from", "--to", "--fc", "--mc", "--retries",
+            "--timeout"),
+    "feroxbuster": ("-w", "-t", "-d", "-x", "-s", "-C", "-T", "--rate-limit", "--scan-limit", "-L"),
+    "whatweb": ("--max-threads", "--open-timeout", "--read-timeout", "--follow-redirect", "--wait",
+                "--colour", "--color"),
+    "wafw00f": ("-t",),
+    "nikto": ("-Tuning", "-timeout", "-maxtime", "-Plugins", "-port", "-useragent", "-Display", "-D"),
+    "wpscan": ("--enumerate", "--plugins-detection", "--plugins-version-detection", "--detection-mode",
+               "--throttle", "--max-threads", "--request-timeout"),
+    "testssl.sh": ("--severity", "--warnings"),
+    "dalfox": ("-p", "--param", "--workers", "--delay", "--timeout", "--only-poc", "--rate-limit",
+               "--retries", "--retry-delay"),
+    "sqlmap": ("--level", "--risk", "--technique", "--dbms", "--delay", "--timeout", "--threads", "-p",
+               "--time-sec", "--retries", "--string", "--not-string", "--code"),
+    "gobuster": ("-w", "-t", "--delay", "--timeout", "--protocol", "--wordlist-offset", "--wo"),
+    "wfuzz": ("-w", "--hc", "--sc", "--hl", "--sl", "--hw", "--sw", "--hh", "--sh", "-t", "-z", "-d", "-s"),
+    "zap-baseline.py": ("-m", "-T", "-D"),
+    "curl": ("-X", "-H", "-A", "--max-time", "--connect-timeout"),
+    "dig": (),
+}
+_LIST_TARGET_BINARIES = frozenset({"nuclei", "httpx", "katana"})
+_PLUS_OPTION_RX = re.compile(r"(\+[a-z]+)(?:=[0-9]+)?")       # options `+opt[=N]` de dig
+
+
+def _designates_target(tok):
+    """La valeur ressemble-t-elle à un hôte, une URL ou une plage ? Un nombre, un chemin absolu et un
+    texte à espaces n'en sont pas. Pur, ne lève jamais."""
+    s = str(tok).lower()
+    if s.startswith("/") or re.fullmatch(r"[0-9]+(\.[0-9]+)?|.*\s.*", s, re.S):
+        return False
+    return bool(re.search(r"[./:]", s)) or s == "localhost"
+
+
+def file_refusal(value):
+    """RAISON de refus si `value` désigne un fichier local PRIVÉ (non lisible par tous) ou une lecture
+    `@fichier`, sinon None. Un outil enverrait ce contenu à la cible (dictionnaire, en-tête…) : la clé ou
+    la base de la console sortirait par là. Ne lève jamais."""
+    for part in str(value).split(","):
+        raw = part.strip()
+        path = raw[7:] if raw.startswith("file://") else raw.lstrip("@")
+        try:
+            mode = os.stat(path).st_mode
+        except (OSError, ValueError):
+            continue
+        if stat.S_ISREG(mode) and (raw.startswith("@") or not mode & stat.S_IROTH):
+            return f"'{raw}' désigne un fichier local privé, qui ne doit pas être transmis à un outil"
+    return None
+
+
+def params_file_refusal(params):
+    """1re raison de `file_refusal` parmi les params texte de l'opérateur, sinon None."""
+    for name, val in (params or {}).items():
+        if isinstance(val, str) and not str(name).startswith("_"):
+            reason = file_refusal(val)
+            if reason:
+                return f"{name} : {reason}"
+    return None
+
+
+def check_extra_args(extra, allowlist, binary=""):
     """Valide `extra_args` (arguments libres de l'opérateur) contre une allowlist de drapeaux. FAIL-CLOSED.
 
     Contrat (source unique, partagée par les wrappers ToolSpec ET les modules natifs nmap/nuclei) :
-      - `extra` absent/None                        -> (None, [])            : no-op (byte-identique au défaut).
-      - `extra` PAS une liste/tuple                -> (raison, [])          : REFUS (doit être une LISTE de
-                                                                              tokens déjà séparés — jamais une
-                                                                              chaîne shell-splittée).
+      - `extra` absent/None                        -> (None, [])            : no-op.
+      - `extra` PAS une liste/tuple                -> (raison, [])          : jamais de découpe shell.
       - un élément non-string ou porteur d'un NUL  -> (raison, [])          : REFUS.
-      - un token RESSEMBLANT à un drapeau (`-x`)   -> DOIT être EXACTEMENT dans `allowlist`, sinon REFUS.
-        (la forme `--flag=val` n'est jamais dans l'allowlist -> REFUSÉE : imposer `--flag val` en 2 tokens ;
-        ferme AUSSI l'injection d'argument — un token-valeur commençant par `-` est un drapeau non listé
-        => refusé, comme `unsafe_positional_target` le fait pour la cible positionnelle.)
-    Retourne `(reason_or_None, tokens)`. `tokens` n'est JAMAIS renvoyé si une raison est présente ([]).
-    Pur, ne lève jamais. Chaque token validé reste UN SEUL élément d'argv (no-shell)."""
+      - un drapeau (`-x`, ou `+x` pour dig)        -> DOIT être dans `allowlist`, sinon REFUS. La forme
+        `--flag=val` n'y est jamais : imposer `--flag val` en 2 tokens.
+      - une VALEUR                                 -> admise seulement juste après un drapeau qui en
+        consomme une (`VALUE_FLAGS[binary]`). Ailleurs, l'outil la lirait comme une cible de plus, que le
+        périmètre n'a pas vue. Binaire inconnu (outil ajouté) : une valeur au plus par drapeau, et jamais
+        une valeur qui ressemble à un hôte, une URL ou un chemin.
+    Retourne `(reason_or_None, tokens)`. `tokens` vaut [] si une raison est présente. Ne lève jamais."""
     if extra is None:
         return None, []
     if not isinstance(extra, (list, tuple)):
         return ("extra_args doit être une LISTE de tokens déjà séparés (pas une chaîne, "
                 "jamais de découpe shell)"), []
     allow = set(allowlist or ())
+    takes_value = VALUE_FLAGS.get(str(binary).rsplit("/", 1)[-1])
     tokens = []
+    pending = None                                            # drapeau qui attend sa valeur
     for el in extra:
         if not isinstance(el, str):
             return (f"token extra_args non-string refusé: {el!r}"), []
         if "\x00" in el:
             return "token extra_args contient un octet NUL (refusé)", []
-        if _looks_like_flag(el) and el not in allow:
-            return (f"drapeau '{el}' hors allowlist — refusé fail-closed (aucun processus lancé) ; "
-                    f"utiliser un flag autorisé ou la forme `--flag val` en deux tokens"), []
+        plus = _PLUS_OPTION_RX.fullmatch(el)
+        if _looks_like_flag(el) or (plus and plus.group(1) in allow):
+            if (plus.group(1) if plus else el) not in allow:
+                return (f"drapeau '{el}' hors allowlist — refusé fail-closed (aucun processus lancé) ; "
+                        f"utiliser un flag autorisé ou la forme `--flag val` en deux tokens"), []
+            if pending and takes_value is not None:
+                return f"drapeau '{pending}' sans valeur", []
+            pending = el if not plus and (takes_value is None or el in takes_value) else None
+        else:
+            if pending is None or (takes_value is None and _designates_target(el)):
+                return (f"valeur '{el}' sans drapeau qui la consomme — l'outil la lirait comme une cible "
+                        f"supplémentaire, hors du contrôle de périmètre"), []
+            reason = file_refusal(el)
+            if reason:
+                return reason, []
+            pending = None
         tokens.append(el)
+    if pending and takes_value is not None:
+        return f"drapeau '{pending}' sans valeur", []
     return None, tokens
 
 
@@ -447,15 +549,15 @@ def unsafe_extra_args(spec, params=None):
     """Garde-fou fail-closed AVANT tout lancement : renvoie la RAISON de refus si `params['extra_args']`
     contient un token invalide/non-allowlisté pour ce spec, sinon None. Adosse `check_extra_args` à la
     `flag_allowlist` du spec (vide => tout extra_arg drapeau est refusé). Pur, ne lève jamais."""
-    reason, _ = check_extra_args((params or {}).get("extra_args"), spec.flag_allowlist)
-    return reason
+    reason, _ = check_extra_args((params or {}).get("extra_args"), spec.flag_allowlist, spec.binary)
+    return reason or params_file_refusal(params)
 
 
-def _safe_extra_tokens(allowlist, params):
+def _safe_extra_tokens(allowlist, params, binary=""):
     """Tokens extra_args VALIDÉS (list[str]) à insérer dans l'argv, ou [] si absent/INVALIDE. build_argv
     ne lève jamais : c'est le garde-fou de fire() (`unsafe_extra_args`) qui REFUSE le lancement avant que
     ces tokens ne comptent. Ici on ne fait qu'EXPANDRE ce qui est déjà prouvé sûr."""
-    _, tokens = check_extra_args((params or {}).get("extra_args"), allowlist)
+    _, tokens = check_extra_args((params or {}).get("extra_args"), allowlist, binary)
     return tokens
 
 
@@ -488,6 +590,7 @@ class FlagAllowlistMixin:
     _refuse_category = "recon"
     _refuse_mitre = ""
     _refuse_tool = ""
+    _extra_binary = ""                   # binaire dont `VALUE_FLAGS` fait foi (défaut : `_refuse_tool`)
 
     @classmethod
     def extra_args_param(cls, label="extra args (allowlist de drapeaux)"):
@@ -507,7 +610,9 @@ class FlagAllowlistMixin:
     def gate_extra_args(self, action):
         """Porte `extra_args` fail-closed : `None` si les arguments libres sont valides/allowlistés, sinon
         le finding de refus (`_refuse`) prêt à retourner. Adosse `check_extra_args` à `self.FLAG_ALLOWLIST`."""
-        bad_extra, _ = check_extra_args((action.params or {}).get("extra_args"), self.FLAG_ALLOWLIST)
+        bad_extra, _ = check_extra_args((action.params or {}).get("extra_args"), self.FLAG_ALLOWLIST,
+                                        self._extra_binary or self._refuse_tool)
+        bad_extra = bad_extra or params_file_refusal(action.params)
         if bad_extra is not None:
             return self._refuse(action, f"argument libre refusé ({bad_extra})")
         return None
@@ -519,11 +624,13 @@ def build_argv(spec, target, params=None):
     Un GROUPE (token itérable) est tout-ou-rien : abandonné en bloc si un placeholder requis manque
     (évite un flag orphelin). Le token spécial `{args}` s'EXPAND en les tokens extra_args VALIDÉS
     (allowlist du spec) — chaque élément reste UN argv distinct, jamais shell-splitté. Pur, ne lève jamais."""
+    if spec.binary.rsplit("/", 1)[-1] in _LIST_TARGET_BINARIES:
+        target = single_url(target)
     ctx = {"target": target, "params": params or {}}
     argv = []
     for elem in spec.argv_template:
         if isinstance(elem, str) and elem.strip() == "{args}":  # EXPANSION extra_args gouvernée
-            argv.extend(_safe_extra_tokens(spec.flag_allowlist, params))
+            argv.extend(_safe_extra_tokens(spec.flag_allowlist, params, spec.binary))
             continue
         if isinstance(elem, (list, tuple)):                   # GROUPE tout-ou-rien
             resolved = [_resolve_token(t, ctx) for t in elem]

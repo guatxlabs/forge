@@ -195,6 +195,7 @@ class OriginFind(FlagAllowlistMixin, Module):
     ]
     # ALLOWLIST des drapeaux subfinder acceptés en argument libre — tout flag hors liste est REFUSÉ.
     # EXCLUS : -o/-oJ/-oD (écriture fichier), -config/-pc (lecture fichier de config/provider arbitraire).
+    _extra_binary = "subfinder"
     FLAG_ALLOWLIST = ("-all", "-recursive", "-nW", "-sources", "-rl", "-timeout", "-max-time", "-silent")
 
     @property
@@ -216,7 +217,7 @@ class OriginFind(FlagAllowlistMixin, Module):
         rate = p.get("rate")
         if rate not in (None, "") and safe_value(str(rate)):
             argv += ["-rl", str(rate)]
-        _, extra = check_extra_args(p.get("extra_args"), self.FLAG_ALLOWLIST)
+        _, extra = check_extra_args(p.get("extra_args"), self.FLAG_ALLOWLIST, "subfinder")
         return argv + extra
 
     def _runtime_budget(self, action):

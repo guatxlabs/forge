@@ -11,6 +11,22 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security — nothing leaves the scope through the way a target or an argument is written
+
+- A range such as `203.0.113.1/16` was judged on its first address only. It must now fit entirely in the
+  scope. It is refused when it contains an excluded address, or a private one without `allow_private`.
+- A target that two tools read differently is refused: a list (`a.test,b.test`), a space, a backslash, a
+  leading dash. An exclusion also holds for `host.test.`, for full-width characters and for `::ffff:a.b.c.d`.
+- `extra_args`: a value is accepted only right after a flag that takes one. On its own, the tool read it as
+  another target. A tool you added yourself keeps one value per flag, unless it looks like a host or a URL.
+- A private local file (not world-readable) is no longer accepted as a wordlist or a header: its content
+  would have been sent to the target. Run `chmod o+r` on a personal wordlist if Forge refuses it.
+- An `in_scope` passed in module parameters is ignored. `csrf.state_change`, `path.traversal`, `xss.stored`
+  and `xss.execution` check their additional addresses against the scope.
+- `recon.nmap` drops the `dos`, `exploit`, `brute`, `fuzzer`, `malware` and `external` scripts when the
+  engagement does not allow exploitation, and refuses `host/24`.
+- A comma in a discovered address no longer adds a second target for nuclei, httpx and katana.
+
 ### Added — file reading, CSRF and browser-executed XSS in a campaign
 
 - `path.traversal` no longer needs a marker planted by the operator. Without one, it reads back through

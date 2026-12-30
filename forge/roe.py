@@ -25,6 +25,7 @@ from __future__ import annotations
 import fnmatch
 import ipaddress
 import json
+import re
 import socket
 import threading
 from collections.abc import Iterable
@@ -128,6 +129,59 @@ def _ip_is_private(ip_str: str) -> bool:
     if ip.version == 4:
         return any(ip in net for net in _PRIVATE_V4)
     return ip.is_loopback or ip.is_unspecified or ip in _ULA_V6 or ip in _LINK_LOCAL_V6
+
+
+# Un hôte sous sa forme ASCII. Tout autre caractère est lu différemment selon l'outil qui reçoit la
+# cible (`a,b` est une LISTE pour naabu, `\\` termine l'hôte pour un navigateur) : pas de verdict possible.
+_ASCII_HOST_RX = re.compile(r"[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?")
+_AMBIGUOUS_AUTHORITY_RX = re.compile(r"[\\\s\x00-\x1f\x7f]")
+# Caractères que l'IDNA de Python et celui des navigateurs convertissent vers DEUX hôtes différents.
+_IDNA_DEVIATIONS = frozenset("ßẞς\u200c\u200d")
+_NUMERIC_GLOB_RX = re.compile(r"(?=.*[0-9])[0-9.*?\[\]!-]+")
+
+
+def _canonical_host(host: str) -> str:
+    """Forme ASCII unique d'un hôte (IDNA, sans point final), ou '' s'il est ambigu. Ne lève jamais."""
+    try:
+        ip = ipaddress.ip_address(host)
+        return str(getattr(ip, "ipv4_mapped", None) or ip)    # `::ffff:a.b.c.d` EST a.b.c.d
+    except ValueError:
+        pass
+    if not host.isascii():
+        try:
+            host = host.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            return ""
+    host = host[:-1] if host.endswith(".") else host
+    return host if _ASCII_HOST_RX.fullmatch(host) and ".." not in host else ""
+
+
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def _target_network(target: Any) -> "Any | None":
+    """Plage visée par une cible SANS scheme de la forme `x/N`, sinon None. Un scanner lit cette forme
+    comme une plage entière. `hôte/24` n'en est pas une ici : c'est un chemin (nmap le refuse chez lui)."""
+    s = str(target).strip()
+    if "://" in s or not re.fullmatch(r"[^/]+/[0-9]{1,3}", s):
+        return None
+    try:
+        return ipaddress.ip_network(s, strict=False)
+    except ValueError:
+        return None
+
+
+def _network_touches_private(net: Any) -> bool:
+    """True si la plage RECOUVRE une plage privée, même en partie. Miroir de `_ip_is_private`."""
+    if net.version == 4:
+        return any(net.overlaps(p) for p in _PRIVATE_V4)
+    mapped = ipaddress.ip_network("::ffff:0:0/96")
+    return any(net.overlaps(p) for p in (_ULA_V6, _LINK_LOCAL_V6, ipaddress.ip_network("::/127"), mapped))
 
 
 class ScopeError(Exception):
@@ -415,13 +469,25 @@ class Scope:
         Il n'y a pas de réponse neutre, donc chaque appelant choisit celle qui va vers la sûreté :
         False côté in_scope (on n'élargit pas un périmètre sur une supposition), True côté out_scope
         (un port indéterminable ne doit pas servir d'échappatoire à une interdiction)."""
-        host = self._host(target)
+        tnet = _target_network(target)
+        host = _canonical_host(self._host(target))
         tport = self._port(target)
         for p in patterns:
             if not isinstance(p, str):                        # pattern non-string => fail-closed (ignore)
                 continue
             try:                                              # CIDR / IP ?
                 net = ipaddress.ip_network(p, strict=False)
+            except ValueError:
+                net = None
+            if tnet:                                          # cible = PLAGE, jamais jugée sur sa 1re adresse
+                if net is None:                               # motif de nom : recouvrement indécidable
+                    if unknown_port_matches and _NUMERIC_GLOB_RX.fullmatch(self._host(p)):
+                        return True
+                elif net.version == tnet.version and (
+                        tnet.overlaps(net) if unknown_port_matches else tnet.subnet_of(net)):
+                    return True
+                continue
+            if net is not None:
                 try:
                     # tester l'HÔTE CANONIQUE (scheme/port/path retirés), pas le `target` brut :
                     # sinon ip_address('http://10.0.0.5/admin') lève ValueError -> aucun match ->
@@ -431,11 +497,11 @@ class Scope:
                 except ValueError:
                     pass
                 continue
-            except ValueError:
-                pass
-            ph = self._host(p)                                # hôte canonique des deux côtés
+            ph = self._pattern_host(p)                        # hôte canonique des deux côtés
             if not (fnmatch.fnmatch(host, ph) or host == ph):  # glob hostname normalisé
                 continue
+            if not unknown_port_matches and _NUMERIC_GLOB_RX.fullmatch(ph) and not _is_ip(host):
+                continue                                      # `10.0.0.*` ne couvre pas `10.0.0.evil.test`
             pport = self._port(p)
             if pport is None:                                 # motif host-level => tous les ports
                 return True
@@ -445,8 +511,26 @@ class Scope:
                 return True
         return False
 
+    def _pattern_host(self, pattern: str) -> str:
+        """Hôte d'un motif, ramené à la même forme ASCII que la cible (jokers conservés)."""
+        host = self._host(pattern)
+        if any(c in host for c in "*?["):
+            if host.isascii():
+                return host[:-1] if host.endswith(".") else host
+            return ".".join(x if x.isascii() else _canonical_host(x) for x in host.split("."))
+        return _canonical_host(host) or host
+
+    @staticmethod
+    def _unambiguous(target: Any) -> bool:
+        """La cible désigne-t-elle UN hôte (ou UNE plage) que tout outil lira de la même façon ?"""
+        s = str(target).strip()
+        authority = re.split(r"[/?#]", s.split("://", 1)[1] if "://" in s else s, maxsplit=1)[0]
+        if _AMBIGUOUS_AUTHORITY_RX.search(authority) or _IDNA_DEVIATIONS & set(authority):
+            return False
+        return bool(_canonical_host(Scope._host(target)))
+
     def is_in_scope(self, target: str) -> bool:
-        if not target:
+        if not target or not self._unambiguous(target):
             return False
         if self._match(target, self.out_scope, unknown_port_matches=True):   # l'emporte toujours
             return False
@@ -494,7 +578,8 @@ class Scope:
         ip_objs = []
         for ip in ips:
             try:
-                ip_objs.append(ipaddress.ip_address(str(ip).strip()))
+                obj = ipaddress.ip_address(str(ip).strip())
+                ip_objs.append(getattr(obj, "ipv4_mapped", None) or obj)
             except ValueError:
                 continue
         if not ip_objs:
@@ -655,7 +740,10 @@ class Roe:
             # en plan/dry. Une cible qui EST déjà une IP privée est VÉTOÉE tout de suite (même non armée) —
             # aucune résolution requise. Le volet ANTI-REBINDING (hostname qui RÉSOUT en privé) est reporté
             # au POINT DE TIR ci-dessous : on ne résout PAS en simulation (L3, opsec) et on épingle l'IP (L1).
-            if not self.scope.allow_private and _ip_is_private(self.scope._host(action.target)):
+            tnet = _target_network(action.target)
+            if not self.scope.allow_private and (
+                    _ip_is_private(self.scope._host(action.target))
+                    or (tnet and _network_touches_private(tnet))):
                 reasons.append("hors politique réseau (privé/LAN/loopback non autorisé)")
                 return self._finish(VETO, action, reasons, log=log)
 

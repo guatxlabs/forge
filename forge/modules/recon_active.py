@@ -44,7 +44,7 @@ import tempfile
 
 from .registry import register
 from .recon_surface import PassiveSurface, _host_only
-from .toolspec import FlagAllowlistMixin, check_extra_args, safe_value
+from .toolspec import FlagAllowlistMixin, check_extra_args, params_file_refusal, safe_value
 from .recon import _path_argval
 from .. import runner
 from .. import techniques
@@ -244,7 +244,8 @@ class ContentDiscovery(FlagAllowlistMixin, PassiveSurface):
                                   "Installer ffuf (binaire local) pour activer ce module.", self.dry(action))]
         # EXTRA_ARGS gouvernés : un drapeau ffuf libre hors allowlist (ou non-liste) -> refus fail-closed.
         # Appel unique (on garde `extra` = tokens VALIDÉS pour l'argv ffuf) ; le refus passe par le mixin.
-        bad_extra, extra = check_extra_args(action.params.get("extra_args"), self.FLAG_ALLOWLIST)
+        bad_extra, extra = check_extra_args(action.params.get("extra_args"), self.FLAG_ALLOWLIST, self.BIN)
+        bad_extra = bad_extra or params_file_refusal(action.params)
         if bad_extra is not None:
             return self._refuse(action, f"argument libre refusé ({bad_extra})")
         wl, n_paths, is_tmp = self._wordlist(action)

@@ -52,7 +52,7 @@ from .. import resource_profile
 from .. import runner
 from .. import techniques
 from ..interrupt import ACTION_BUDGET_PARAM
-from .toolspec import FlagAllowlistMixin, check_extra_args, safe_value
+from .toolspec import FlagAllowlistMixin, check_extra_args, safe_value, single_url
 
 #: param d'action portant le LOT de cibles (list[str]). Absent/vide -> comportement historique
 #: BYTE-IDENTIQUE (une invocation `-u <action.target>`).
@@ -377,7 +377,7 @@ class NucleiScan(FlagAllowlistMixin, ScopeGuardMixin, Module):
         p = action.params or {}
         # `-u` de nuclei est un string[] : `-u a,b,c` charge N cibles pour UNE seule invocation
         # (donc UN seul chargement de templates). Une seule cible -> argv BYTE-IDENTIQUE à l'historique.
-        argv = ["-u", BATCH_SEP.join(targets or [action.target]), "-severity", self._severity(action)]
+        argv = ["-u", BATCH_SEP.join(single_url(t) for t in (targets or [action.target])), "-severity", self._severity(action)]
         templates = p.get("templates")
         if templates is not None and safe_value(str(templates)):
             argv += ["-t", str(templates)]
@@ -390,7 +390,7 @@ class NucleiScan(FlagAllowlistMixin, ScopeGuardMixin, Module):
                 argv += ["-rl", str(rl)]
         except (TypeError, ValueError):
             pass
-        _, extra = check_extra_args(p.get("extra_args"), self.FLAG_ALLOWLIST)  # tokens VALIDÉS (fire gate en amont)
+        _, extra = check_extra_args(p.get("extra_args"), self.FLAG_ALLOWLIST, self.BIN)  # tokens VALIDÉS (fire gate en amont)
         argv += extra
         argv += ["-jsonl", "-silent", "-no-color"]
         return argv
