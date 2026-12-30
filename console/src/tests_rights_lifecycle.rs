@@ -96,3 +96,24 @@ async fn branding_of_another_tenant_is_not_readable() {
         assert_eq!(body.to_string().contains("Client B"), sees, "{body}");
     }
 }
+
+/// Un finding d'un client n'est pas refusé parce qu'un autre client a déjà le même, y compris sur une base
+/// créée avant que la clef ne porte l'engagement. Les ids et les index survivent à la reconstruction.
+#[tokio::test]
+async fn a_finding_is_unique_within_its_engagement_only() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch("ALTER TABLE finding ADD COLUMN engagement_id INTEGER NOT NULL DEFAULT 1;
+        CREATE INDEX ix_f ON finding(severity);
+        INSERT INTO finding(id,campaign,target,title,triage) VALUES(7,'audit','10.0.0.1','TLS','confirmed');").unwrap();
+    for _ in 0..2 {
+        migrate(&conn).unwrap();
+    }
+    let add = |eng: i64| conn.execute(
+        "INSERT INTO finding(campaign,target,title,engagement_id) VALUES('audit','10.0.0.1','TLS',?) ON CONFLICT DO NOTHING", [eng]).unwrap();
+    assert_eq!((add(1), add(2), add(2)), (0, 1, 0));
+    let kept: (i64, String) = conn.query_row("SELECT id,triage FROM finding WHERE engagement_id=1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(kept, (7, "confirmed".to_string()));
+    let ix: i64 = conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='ix_f' AND tbl_name='finding'", [], |r| r.get(0)).unwrap();
+    assert_eq!(ix, 1);
+}

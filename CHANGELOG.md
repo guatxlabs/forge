@@ -11,6 +11,11 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security — a client's findings no longer depend on another client's
+
+- A finding is unique within its engagement. It used to be refused when another engagement already had the
+  same campaign, target and title. The table is rebuilt once at startup; ids and indexes are kept.
+
 ### Security — SSO and SCIM: one account, one identity, and rights that go away
 
 - An account is bound to the identity (`sub`) of its first SSO sign-in. Two different addresses could give the
