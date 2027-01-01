@@ -79,7 +79,7 @@ what does not belong there:
   if a Cargo `vendor/` were committed.
 - **The Python dependencies are not vendored** either: `pyproject.toml`
   declares them, pip installs them at build time.
-- **`guatx-core` is a git-dep**, not a copy: it is pinned by tag,
+- **`guatx-core` is a git-dep**, not a copy: it is pinned by commit,
   under `LGPL-3.0-or-later`, and lives in its own repository.
 - **The screenshots in `docs/media/`, the SVGs in `console/web/` and the `.jsonl` files in
   `examples/reference-engagement/`** are productions of the project — the

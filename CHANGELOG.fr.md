@@ -11,6 +11,17 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Sécurité — une recherche ne lit plus que les données de la recherche
+
+- Une expression `eval` pouvait sortir de sa place dans la requête et lire une autre table. Tout compte, même
+  lecteur, pouvait lire la base entière par `POST /api/query` : mots de passe hachés, et findings des autres
+  tenants. Une telle expression est maintenant refusée, avec une raison nommée. Les expressions légitimes ne
+  changent pas. Mettre à jour toute console qui a des comptes lecteurs, et changer ses mots de passe si tous ne
+  sont pas de confiance.
+- La console compile contre `guatx-core` 0.2.7 (au lieu de 0.2.6), épinglé par commit. `where a=1 or b=2` comparait `a`
+  au texte `1 or b=2` et ne rendait aucune ligne : c'est refusé, avec la forme à écrire. `top -3` et `rare -3`, qui
+  rendaient toutes les valeurs, sont refusés. `eventstats dc(x)` fonctionne au lieu d'échouer.
+
 ### Sécurité — un mandat clos le reste, et autres durcissements de la console
 
 - Un engagement archivé ne lance plus de run (`409 engagement_archived`). Il faut d'abord le réactiver.
@@ -633,7 +644,7 @@ un tunnel Cloudflare. Aucun de ces défauts ne cassait quoi que ce soit : ils **
 
 ### Notes pour les builds open source
 - La console Rust dépend de `guatx-core` via une **dépendance git publique épinglée**
-  (`git = "https://github.com/guatxlabs/core", tag = "v0.2.6", features = ["forge"]` ; voir
+  (`git = "https://github.com/guatxlabs/core", rev = "ad9ef8f", features = ["forge"]` ; voir
   `console/Cargo.toml`). Un clone autonome de ce dépôt compile directement la console — le core est
   récupéré depuis GitHub au moment du build, aucun crate voisin requis. Dans un checkout de dev en monorepo,
   `console/.cargo/config.toml` (gitignoré) porte un `[patch]` qui remplace la dépendance git par un

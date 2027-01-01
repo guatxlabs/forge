@@ -143,3 +143,31 @@ fn integration_fetches_refuse_every_internal_form() {
         assert!(integration_ip_denied(&ip.parse().unwrap()).is_none(), "{ip}");
     }
 }
+
+/// Une requête d'un lecteur ne lit que les findings et les exécutions de ses engagements : `eval` reste une
+/// expression, il ne peut pas aller chercher une autre table.
+#[tokio::test]
+async fn a_reader_query_never_reaches_another_table() {
+    let ledger = tmp_path("rights-soql");
+    let (app, alice, _bob, _fa, _fb) = seed_two_tenants(&ledger, &tmp_path("rights-soql-b"));
+    let dbfile = tmp_path("rights-soql-db");
+    app.db().execute("VACUUM INTO ?1", [dbfile.as_str()]).unwrap();
+    let mut app = app.clone();
+    app.db_path = Arc::new(dbfile);
+    let mut leaks = Vec::new();
+    for q in [
+        "search | eval x = 1 -- \"\n) AS x, (SELECT group_concat(pass_hash) FROM users) AS y FROM finding --\"",
+        "search | eval x = 1 /* '*/ + (SELECT count(*) FROM users) /*' */",
+        "search | eval x = 1 /* \"*/) AS x, (SELECT group_concat(title) FROM finding) AS y FROM finding --\"",
+        "search | eval x = \"alice\" in users",
+        "search | eval x = 1) , (2",
+    ] {
+        let resp = query_post(State(app.clone()), alice.clone(), Json(json!({"soql": q}))).await.into_response();
+        let code = resp.status();
+        let body = resp_json(resp).await;
+        if code == StatusCode::OK || body.to_string().contains("argon2id") {
+            leaks.push(format!("{q} : {}", body["rows"]));
+        }
+    }
+    assert!(leaks.is_empty(), "{}", leaks.join("\n"));
+}
