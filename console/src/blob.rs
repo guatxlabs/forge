@@ -177,6 +177,10 @@ impl S3BlobStore {
     /// Construit un client S3 path-style (MinIO) depuis la config. Erreur propre si les credentials ou
     /// l'endpoint sont invalides (fail-closed). Aucune I/O réseau ici (la connexion est paresseuse).
     pub(crate) fn new(cfg: &S3Config) -> Result<Self, String> {
+        // `attohttpc` prend le fournisseur crypto du PROCESS, et cette feature en lie deux (`ring` et
+        // `aws-lc-rs`) : sans choix explicite, rustls PANIQUE à la première requête `https://`. `Err` =
+        // fournisseur déjà installé par un appel précédent, toujours celui-ci.
+        let _ = rustls::crypto::CryptoProvider::install_default((*crate::tls::crypto_provider()).clone());
         let region = s3::Region::Custom {
             region: cfg.region.clone(),
             endpoint: cfg.endpoint.clone(),
@@ -472,5 +476,22 @@ mod tests {
         std::env::set_var("FORGE_BLOB_DIR", "/tmp/forge-blob-custom");
         assert_eq!(default_blob_dir(), "/tmp/forge-blob-custom");
         std::env::remove_var("FORGE_BLOB_DIR");
+    }
+
+    /// Un client S3 installe le fournisseur crypto du process : sans lui, la première requête `https://`
+    /// fait paniquer rustls, qui en voit deux dans ce build et refuse de choisir.
+    #[cfg(feature = "object-store")]
+    #[test]
+    fn un_client_s3_installe_le_fournisseur_crypto() {
+        let cfg = S3Config {
+            endpoint: "https://s3.example".into(),
+            bucket: "b".into(),
+            region: "us-east-1".into(),
+            access_key: "a".into(),
+            secret_key: "s".into(),
+        };
+        assert!(S3BlobStore::new(&cfg).is_ok());
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+        assert!(S3BlobStore::new(&cfg).is_ok(), "un second client ne casse rien");
     }
 }

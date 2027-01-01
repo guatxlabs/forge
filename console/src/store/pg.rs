@@ -228,8 +228,7 @@ pub(crate) type PgClient = postgres::Client;
 pub(crate) fn connect_postgres(url: &str) -> Result<postgres::Client, String> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
+    let config = rustls::ClientConfig::builder_with_provider(crate::tls::crypto_provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| format!("rustls config: {e}"))?
         .with_root_certificates(roots)

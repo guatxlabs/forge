@@ -190,7 +190,7 @@ fn spawn_tls_server(
     let key = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(b64(
         key_der_b64,
     )));
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crypto_provider();
     let cfg = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("versions TLS")
@@ -247,7 +247,7 @@ fn spawn_mtls_server() -> (SocketAddr, std::thread::JoinHandle<MtlsVerdict>) {
     for der in rustls::pki_types::CertificateDer::pem_slice_iter(CLIENT_CA_PEM.as_bytes()) {
         client_roots.add(der.expect("AC cliente de test")).expect("ancre cliente");
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crypto_provider();
     // ⚠️ C'EST LA LIGNE QUI DONNE SON SENS AU COUPLE : `WebPkiClientVerifier` (par opposition à
     // `with_no_client_auth`, utilisé par l'autre serveur jetable) EXIGE un certificat client. La
     // remplacer fait passer au VERT le test négatif — c'est la mutation qui prouve qu'il mesure bien

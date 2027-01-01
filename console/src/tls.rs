@@ -473,6 +473,14 @@ fn client_auth_error(e: &rustls::Error) -> String {
     invalid_key_msg("refusée par le fournisseur crypto `ring` (format ou algorithme non supporté)")
 }
 
+/// Le fournisseur crypto de TOUTE la console : `ring`, nommé à un seul endroit. rustls le marque déprécié
+/// parce qu'il n'offre pas d'échange de clé post-quantique ; l'autre fournisseur, `aws-lc-rs`, embarque
+/// une bibliothèque C et exige cmake à la compilation. Choix à revoir si `ring` gagne cet échange.
+#[allow(deprecated)]
+pub(crate) fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// Bâtit un `ClientConfig` : provider `ring` EXPLICITE + racines Mozilla `webpki-roots` + les ancres
 /// SUPPLÉMENTAIRES éventuelles + vérificateur webpki STANDARD (chaîne + nom d'hôte + validité) +
 /// l'identité CLIENTE éventuelle.
@@ -508,8 +516,7 @@ pub(crate) fn build_client_config(
             })?;
         }
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider)
+    let builder = rustls::ClientConfig::builder_with_provider(crypto_provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| format!("configuration TLS invalide: {e}"))?
         .with_root_certificates(roots);

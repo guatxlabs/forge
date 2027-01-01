@@ -2,23 +2,9 @@
 # Lu automatiquement par `cargo audit` lancé depuis console/ (.cargo/audit.toml).
 # Règle : un ignore reste EXCEPTIONNEL — advisory RÉELLE mais NON exploitable dans le
 # périmètre livré, sans fix upstream non-cassant disponible. À réviser à chaque bump de dép.
+#
+# AUCUN ignore aujourd'hui. Les deux derniers (quick-xml, RUSTSEC-2026-0194 et -0195) sont levés
+# depuis la montée de rust-s3 en 0.39, qui dépend de quick-xml 0.41.
 
 [advisories]
-ignore = [
-    # --- quick-xml — DoS parsing XML (RUSTSEC-2026-0194 quadratique sur attrs dupliqués ;
-    #     RUSTSEC-2026-0195 alloc namespaces non bornée). Fix upstream ≥0.41.0. forge tire
-    #     quick-xml 0.38.4 par rust-s3 0.37.2 (dépendance directe `^0.38`) ET par aws-creds 0.39.1
-    #     (`^0.38`), que rust-s3 0.37.x impose : aucune montée compatible n'y mène.
-    #   LA VOIE EXISTE (relevé dans l'index crates.io le 2026-11-24) : rust-s3 0.38.0 dépend de
-    #     quick-xml `^0.41` et de aws-creds `^0.40.0`, et aws-creds 0.40.0 de quick-xml `^0.41`.
-    #     C'est une montée CASSANTE (0.37 → 0.38, `version = "0.37"` dans Cargo.toml) d'une
-    #     feature désactivée par défaut : elle se fait dans un lot dédié, avec la revue de l'API
-    #     S3 et les tests `object-store`, pas en passant.
-    #   PAS DANS LE BINAIRE LIVRÉ : quick-xml n'est tiré QUE par la feature `object-store`
-    #     (BlobStore S3/MinIO), OFF par défaut ; le build community ne le compile pas.
-    #   HORS MODÈLE DE MENACE : DoS via réponses XML hostiles d'un endpoint S3/MinIO —
-    #     infrastructure de confiance configurée par l'opérateur, pas un input attaquant.
-    #   → LEVER avec la montée de rust-s3 en ≥0.38.0 (condition amont remplie, reste ce lot).
-    "RUSTSEC-2026-0194",
-    "RUSTSEC-2026-0195",
-]
+ignore = []

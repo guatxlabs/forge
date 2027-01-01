@@ -165,7 +165,7 @@ pub(crate) fn aead_seal(key: &[u8; BACKUP_KEY_LEN], nonce: &[u8; BACKUP_NONCE_LE
     use chacha20poly1305::{XChaCha20Poly1305, XNonce};
     let cipher = XChaCha20Poly1305::new_from_slice(key).map_err(|e| format!("clé AEAD invalide: {e}"))?;
     cipher
-        .encrypt(XNonce::from_slice(nonce), Payload { msg, aad })
+        .encrypt(&XNonce::from(*nonce), Payload { msg, aad })
         .map_err(|_| "chiffrement AEAD échoué".to_string())
 }
 
@@ -178,7 +178,7 @@ pub(crate) fn aead_open(key: &[u8; BACKUP_KEY_LEN], nonce: &[u8; BACKUP_NONCE_LE
     use chacha20poly1305::{XChaCha20Poly1305, XNonce};
     let cipher = XChaCha20Poly1305::new_from_slice(key).map_err(|e| format!("clé AEAD invalide: {e}"))?;
     cipher
-        .decrypt(XNonce::from_slice(nonce), Payload { msg: ct, aad })
+        .decrypt(&XNonce::from(*nonce), Payload { msg: ct, aad })
         .map_err(|_| "tag AEAD invalide".to_string())
 }
 
