@@ -380,3 +380,17 @@ use crate::testutil::*;
         assert!(!request_is_https(&hh), "XFP=http -> false");
     }
 
+/// Un mot de passe haché par une version PRÉCÉDENTE de la bibliothèque ouvre toujours : ce hash vient
+/// d'argon2 0.5, et l'implémentation de référence (argon2-cffi) l'accepte aussi. Le format et le coût des
+/// nouveaux hash sont les mêmes, donc un retour en arrière de la console les lira.
+#[test]
+fn un_ancien_hash_de_mot_de_passe_ouvre_toujours() {
+    let ancien = "$argon2id$v=19$m=19456,t=2,p=1$ue2677L9dwJw90CaDbicfw$/mu5M0W5XvZjnnCLQ3Ky8Cv5cF+SmVbGQww2/65GtDU";
+    assert!(crate::verify_pw("mot de passe é 1", ancien));
+    assert!(!crate::verify_pw("mot de passe é 2", ancien));
+    let neuf = crate::hash_pw("x");
+    assert!(neuf.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{neuf}");
+    assert_eq!(neuf.len(), ancien.len());
+    assert_ne!(neuf, crate::hash_pw("x"), "sel aléatoire");
+    assert!(argon2::password_hash::phc::PasswordHash::new(crate::setup::DECOY_HASH).is_ok(), "leurre illisible");
+}

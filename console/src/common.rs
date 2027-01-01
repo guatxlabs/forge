@@ -5,7 +5,7 @@
 //! `crate::<helper>` (appels cross-module) et `super::<helper>` (bloc de tests inline) résolvent
 //! toujours à l'identique — aucun call site ni test n'a besoin d'être modifié.
 
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -191,8 +191,8 @@ pub(crate) fn hash_pw(pw: &str) -> String {
     // les installs, cassant la résistance aux rainbow tables. On panique plutôt que de saler à zéro.
     let mut s = [0u8; 16];
     getrandom::fill(&mut s).expect("CSPRNG (getrandom) indisponible — refus de générer un sel faible");
-    let salt = SaltString::encode_b64(&s).expect("salt");
-    Argon2::default().hash_password(pw.as_bytes(), &salt).expect("hash").to_string()
+    let hash: PasswordHash = Argon2::default().hash_password_with_salt(pw.as_bytes(), &s).expect("hash");
+    hash.to_string()
 }
 
 /// Rôles valides — contrainte APPLICATIVE (la table stocke un TEXT libre). `viewer` lit, `operator`

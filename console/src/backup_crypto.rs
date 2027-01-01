@@ -267,6 +267,16 @@ pub(crate) fn backup_extract_tar(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>,
 mod tests {
     use super::*;
 
+    /// La clé dérivée est celle de l'implémentation de référence d'argon2id (calculée par argon2-cffi) : une
+    /// montée de bibliothèque qui la changerait rendrait illisibles les sauvegardes déjà faites.
+    #[test]
+    fn la_cle_de_sauvegarde_suit_la_reference() {
+        let salt: [u8; BACKUP_SALT_LEN] = std::array::from_fn(|i| i as u8);
+        let key = backup_derive_key("phrase de passe", &salt, 19456, 2, 1).unwrap();
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "e1c0bd900358572791cd5fcf04565713d86e75072fe40a6a94addf03c39c5572");
+    }
+
     /// [BACKUP crypto] la KDF argon2id est déterministe (mêmes passphrase+sel+params -> même clé) mais
     /// sensible à la passphrase, et deux archives du MÊME plaintext diffèrent (sel+nonce aléatoires).
     #[test]

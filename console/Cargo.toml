@@ -76,20 +76,20 @@ guatx-core = { git = "https://github.com/guatxlabs/core", tag = "v0.2.7", featur
 #   (GITIGNORÉ) porte un `[patch."…/guatxlabs/core"] guatx-core = { path = "../../core" }` qui
 #   override la git-dep vers le core local. Vérifié : `cargo metadata --offline` résout vers le path
 #   local sans toucher le git. Un clone PUBLIC (sans ce patch local) résout la vraie git-dep.
-axum = "0.8"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tower-http = { version = "0.7", features = ["fs", "catch-panic"] }   # ServeDir : assets web statiques (style.css/app.js/fonts/…) — fallback du SPA ; catch-panic : filet anti-panic (500 JSON propre au lieu d'une connexion resetée)
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "process", "time", "sync", "io-util"] }
 libc = "0.2"   # setsid (process group) + killpg pour cancel/watchdog du spawn campaign
 futures-util = { version = "0.3", default-features = false }   # stream::unfold -> SSE sans tokio-stream
-rusqlite = { version = "0.42", features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 serde_json = "1"
 sha2 = "0.11"
-argon2 = { version = "0.5", features = ["std"] }
+argon2 = "0.6"
 base64 = "0.23"
 getrandom = "0.4"   # CSPRNG OS (token bearer + sel argon2id) — Result vérifié, jamais d'entropie tous-zeros
 subtle = "2"        # comparaison à temps constant du bearer/token (anti timing-oracle)
 chacha20poly1305 = "0.11"   # AEAD PUR RUST (RustCrypto : chacha20 + poly1305, zéro dép C/openssl) — chiffre l'archive backup (XChaCha20-Poly1305, nonce 24o, tag auth). Build par défaut safe.
-tar = "0.4"                 # archive backup au format tar standard (pur Rust) : snapshot DB + ledger JSONL + clé .ed25519 + manifest.json
+tar = { version = "0.4", default-features = false }                 # archive backup au format tar standard (pur Rust) : snapshot DB + ledger JSONL + clé .ed25519 + manifest.json
 # ADVANCED SSO (OIDC) — signature RS256 de l'ID token, vérifiée par `ring` (src/sso/jwt.rs). `ring` est DÉJÀ
 # lié par `rustls` ci-dessous : le déclarer n'ajoute aucun crate. Il remplace `jsonwebtoken`, qui tirait
 # 42 crates (RSA, courbes elliptiques, dates…) pour le seul algorithme accepté ici. Le module sso est

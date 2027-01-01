@@ -20,6 +20,10 @@ use axum::response::{IntoResponse, Json, Response};
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// Hash jetable comparé quand le login n'existe pas : le temps de réponse ne dit pas si un compte existe.
+/// Il doit rester LISIBLE par la bibliothèque, sinon la vérification s'arrêterait avant tout calcul.
+pub(crate) const DECOY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
 // =====================================================================================
 // ANTI-BRUTE-FORCE du login local (LOW / defense-in-depth) — verrou par compte à seuil, CLUSTER-WIDE.
 //
@@ -193,7 +197,7 @@ pub(crate) async fn login(State(app): State<App>, _headers: HeaderMap, Json(body
     // hash de référence : réel si compte trouvé, sinon un hash jetable (verify_pw échouera mais consomme
     // un temps comparable — pas de court-circuit révélateur de l'existence du login).
     let reference = if pass_hash.is_empty() {
-        "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string()
+        DECOY_HASH.to_string()
     } else {
         pass_hash.clone()
     };
