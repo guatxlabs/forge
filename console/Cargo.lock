@@ -819,7 +819,7 @@ dependencies = [
 [[package]]
 name = "guatx-core"
 version = "0.2.7"
-source = "git+https://github.com/guatxlabs/core?rev=ad9ef8f1f36b4cfe68b2f6b6332f8131a68a25e7#ad9ef8f1f36b4cfe68b2f6b6332f8131a68a25e7"
+source = "git+https://github.com/guatxlabs/core?tag=v0.2.7#ad9ef8f1f36b4cfe68b2f6b6332f8131a68a25e7"
 dependencies = [
  "regex",
  "secrecy",

@@ -17,7 +17,7 @@ All notable changes to Forge are documented here. The format is based on
   could read the whole database through `POST /api/query`: password hashes, and the findings of other tenants.
   Such an expression is now refused, with a named reason. Legitimate expressions are unchanged. Update any
   console with reader accounts, and change its passwords if you do not trust all of them.
-- The console builds against `guatx-core` 0.2.7 (was 0.2.6), pinned by commit. `where a=1 or b=2` compared `a` with
+- The console builds against `guatx-core` 0.2.7 (was 0.2.6), pinned by tag. `where a=1 or b=2` compared `a` with
   the text `1 or b=2` and returned no row: it is refused, with the form to write. `top -3` and `rare -3`, which
   returned every value, are refused. `eventstats dc(x)` works instead of failing.
 
@@ -635,7 +635,7 @@ a Cloudflare tunnel. None of these defects broke anything: they **reassured**.
 
 ### Notes for open-source builds
 - The Rust console depends on `guatx-core` via a **pinned public git dependency**
-  (`git = "https://github.com/guatxlabs/core", rev = "ad9ef8f", features = ["forge"]`; see
+  (`git = "https://github.com/guatxlabs/core", tag = "v0.2.7", features = ["forge"]`; see
   `console/Cargo.toml`). A standalone clone of this repo builds the console directly — the core is
   fetched from GitHub at build time, no sibling crate required. In a monorepo dev checkout,
   `console/.cargo/config.toml` (gitignored) carries a `[patch]` that overrides the git dep to a local

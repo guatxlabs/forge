@@ -68,9 +68,9 @@ await_holding_lock = "warn"
 significant_drop_tightening = "warn"
 
 [dependencies]
-guatx-core = { git = "https://github.com/guatxlabs/core", rev = "ad9ef8f1f36b4cfe68b2f6b6332f8131a68a25e7", features = ["forge"] }
-# ^ Dép GIT épinglée (repo public LGPL `guatxlabs/core`, commit `ad9ef8f`, version 0.2.7) : un clone forge-only
-#   standalone build contre ce commit, publié. La version DOIT être identique sur core/forge/plume.
+guatx-core = { git = "https://github.com/guatxlabs/core", tag = "v0.2.7", features = ["forge"] }
+# ^ Dép GIT épinglée (repo public LGPL `guatxlabs/core`, étiquette `v0.2.7`, commit `ad9ef8f`) : un clone forge-only
+#   standalone build contre cette version, publiée. La version DOIT être identique sur core/forge/plume.
 #   DEV monorepo (vitesse du path sans dépendre du core publié) : `console/.cargo/config.toml`
 #   (GITIGNORÉ) porte un `[patch."…/guatxlabs/core"] guatx-core = { path = "../../core" }` qui
 #   override la git-dep vers le core local. Vérifié : `cargo metadata --offline` résout vers le path
