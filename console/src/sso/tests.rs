@@ -6,7 +6,7 @@ use super::*;
     use super::*;
     use crate::testutil::tmp_path;
     use crate::App;
-    use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+    use rustls::pki_types::{pem::PemObject, PrivatePkcs8KeyDer};
     use rusqlite::Connection;
     use std::net::SocketAddr;
     use std::sync::atomic::AtomicBool;
@@ -75,6 +75,19 @@ oVGTEwS7LY+Ncvq0vhIDT4uhs29Iju2b+yoNefutM77abV96Zl5934hz14dI4rdY
 byHb5g3JqJSE6WJSuyEQrUob
 -----END PRIVATE KEY-----";
     const KID: &str = "test-key-1";
+
+    /// Sign arbitrary header and claims TEXT in RS256 — text, so that a test can also write malformed JSON.
+    fn sign_raw(pem: &str, header: &str, claims: &str) -> String {
+        use base64::Engine as _;
+        let b = |s: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
+        let der = PrivatePkcs8KeyDer::from_pem_slice(pem.as_bytes()).expect("PEM");
+        let key = ring::signature::RsaKeyPair::from_pkcs8(der.secret_pkcs8_der()).expect("RSA key");
+        let signed = format!("{}.{}", b(header.as_bytes()), b(claims.as_bytes()));
+        let mut sig = vec![0u8; key.public().modulus_len()];
+        key.sign(&ring::signature::RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), signed.as_bytes(), &mut sig)
+            .expect("sign");
+        format!("{signed}.{}", b(&sig))
+    }
 
     // ---- minimal HTTP helpers (self-contained; the crate's own test helpers live in a sibling module) ----
     async fn http_raw(addr: SocketAddr, req: &str) -> String {
@@ -303,29 +316,25 @@ byHb5g3JqJSE6WJSuyEQrUob
     /// Forge an ID token (RS256) with `pem`, embedding the given claims (incl. `email_verified`).
     #[allow(clippy::too_many_arguments)]
     fn make_id_token(pem: &str, kid: &str, iss: &str, aud: &str, sub: &str, email: &str, email_verified: bool, nonce: &str, exp_offset: i64) -> String {
-        let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some(kid.to_string());
+        let header = json!({"alg": "RS256", "typ": "JWT", "kid": kid});
         let now = crate::now_epoch();
         let claims = json!({
             "iss": iss, "aud": aud, "sub": sub, "email": email, "email_verified": email_verified, "nonce": nonce,
             "exp": now + exp_offset, "iat": now
         });
-        let key = EncodingKey::from_rsa_pem(pem.as_bytes()).expect("encoding key");
-        encode(&header, &claims, &key).expect("sign")
+        sign_raw(pem, &header.to_string(), &claims.to_string())
     }
 
     /// Forge an ID token carrying a `groups` claim (feeds advanced RBAC — used by the F6 downgrade test).
     #[allow(clippy::too_many_arguments)]
     fn make_id_token_groups(pem: &str, kid: &str, iss: &str, aud: &str, sub: &str, email: &str, email_verified: bool, nonce: &str, exp_offset: i64, groups: &[&str]) -> String {
-        let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some(kid.to_string());
+        let header = json!({"alg": "RS256", "typ": "JWT", "kid": kid});
         let now = crate::now_epoch();
         let claims = json!({
             "iss": iss, "aud": aud, "sub": sub, "email": email, "email_verified": email_verified,
             "nonce": nonce, "groups": groups, "exp": now + exp_offset, "iat": now
         });
-        let key = EncodingKey::from_rsa_pem(pem.as_bytes()).expect("encoding key");
-        encode(&header, &claims, &key).expect("sign")
+        sign_raw(pem, &header.to_string(), &claims.to_string())
     }
 
     /// Spawn a mock OIDC IdP whose discovery document advertises a CROSS-ORIGIN `token_endpoint` (SSO F5).
@@ -1162,14 +1171,11 @@ byHb5g3JqJSE6WJSuyEQrUob
 
     /// Sign `claims` in RS256 with the GOOD key (the one the fixture JWKS publishes under KID).
     fn sign_rs256(claims: &Value) -> String {
-        let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some(KID.to_string());
-        let key = EncodingKey::from_rsa_pem(GOOD_PEM.as_bytes()).expect("encoding key");
-        encode(&header, claims, &key).expect("sign")
+        let header = json!({"alg": "RS256", "typ": "JWT", "kid": KID});
+        sign_raw(GOOD_PEM, &header.to_string(), &claims.to_string())
     }
 
     /// A correctly signed token WITHOUT `iss` must be refused: an absent issuer is not a matching one.
-    /// Without `iss` in the required claims, jsonwebtoken only compares `iss` WHEN PRESENT.
     #[test]
     fn id_token_without_iss_is_rejected() {
         let (cfg, jwks) = id_token_fixture();
@@ -1182,7 +1188,7 @@ byHb5g3JqJSE6WJSuyEQrUob
     }
 
     /// A correctly signed token WITHOUT `aud` must be refused: a token for no audience is not a token for
-    /// this client. Without `aud` in the required claims, jsonwebtoken only compares `aud` WHEN PRESENT.
+    /// this client.
     #[test]
     fn id_token_without_aud_is_rejected() {
         let (cfg, jwks) = id_token_fixture();
@@ -1214,11 +1220,139 @@ byHb5g3JqJSE6WJSuyEQrUob
 
         // `alg: HS256` header on an otherwise valid token (the classic confusion with the RSA public key).
         // The header is rewritten by hand rather than signed with an HMAC key, so that the test does not
-        // depend on the `EncodingKey::from_secret` signature; the refusal must come from the alg guard.
+        // depend on an HMAC signature; the refusal must come from the alg guard.
         let good = sign_rs256(&nominal_claims());
         let (_, rest) = good.split_once('.').expect("JWS has a header");
         let hs_header = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(json!({"alg": "HS256", "typ": "JWT", "kid": KID}).to_string());
         let err = validate_id_token(&cfg, "n", &format!("{hs_header}.{rest}"), &jwks).expect_err("alg HS256");
         assert!(err.contains("RS256"), "refused by the alg guard: {err}");
+    }
+
+    /// Forged or malformed ID tokens, one trap per line, each judged by the whole `validate_id_token`.
+    /// Every signed line differs from an accepted token by ONE thing, so a refusal is due to that thing.
+    fn trapped_tokens() -> Vec<(&'static str, String, bool)> {
+        use base64::Engine as _;
+        let b = |s: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
+        let now = crate::now_epoch();
+        let head = json!({"alg": "RS256", "typ": "JWT", "kid": KID}).to_string();
+        let with = |k: &str, v: Value| {
+            let mut c = nominal_claims();
+            c[k] = v;
+            sign_raw(GOOD_PEM, &head, &c.to_string())
+        };
+        let header = |h: Value| sign_raw(GOOD_PEM, &h.to_string(), &nominal_claims().to_string());
+        let text = |c: &str| sign_raw(GOOD_PEM, &head, c);
+        let good = sign_rs256(&nominal_claims());
+        let parts: Vec<&str> = good.split('.').collect();
+        let (h, p, s) = (parts[0], parts[1], parts[2]);
+        let signed_part = |alg: &str| b(json!({"alg": alg, "typ": "JWT", "kid": KID}).to_string().as_bytes());
+        let body = nominal_claims().to_string();
+        let doubled = |extra: &str| format!("{},{extra}}}", body.trim_end_matches('}'));
+        let mut sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).expect("sig");
+        sig[10] ^= 1;
+        let mut other = nominal_claims();
+        other["sub"] = json!("admin");
+
+        vec![
+            // Accepted.
+            ("nominal", good.clone(), true),
+            ("aud as a list holding client_id", with("aud", json!(["x", "forge-client"])), true),
+            ("exp not whole", with("exp", json!(now as f64 + 3600.5)), true),
+            ("exp just passed, within the skew", with("exp", json!(now - 30)), true),
+            ("nbf in the past", with("nbf", json!(now - 10)), true),
+            ("nbf within the skew", with("nbf", json!(now + 30)), true),
+            ("no kid, a single published key", header(json!({"alg": "RS256"})), true),
+            // Algorithm.
+            ("alg none, no signature", format!("{}.{p}.", signed_part("none")), false),
+            ("alg none, signature retained", format!("{}.{p}.{s}", signed_part("none")), false),
+            ("alg None (case)", format!("{}.{p}.", signed_part("None")), false),
+            ("alg HS256", format!("{}.{p}.{s}", signed_part("HS256")), false),
+            ("alg RS512, signed in RS256", header(json!({"alg": "RS512", "kid": KID})), false),
+            ("alg PS256, signed in RS256", header(json!({"alg": "PS256", "kid": KID})), false),
+            ("alg ES256", header(json!({"alg": "ES256", "kid": KID})), false),
+            ("alg rs256 (case)", header(json!({"alg": "rs256", "kid": KID})), false),
+            ("alg absent", header(json!({"kid": KID})), false),
+            ("alg as a list", header(json!({"alg": ["RS256"], "kid": KID})), false),
+            ("alg repeated", sign_raw(GOOD_PEM, &format!("{{\"alg\":\"none\",\"alg\":\"RS256\",\"kid\":\"{KID}\"}}"), &body), false),
+            ("unknown crit extension", header(json!({"alg": "RS256", "kid": KID, "crit": ["x"], "x": 1})), false),
+            // Key and signature.
+            ("signed by another key, kid of the good one", sign_raw(ROGUE_PEM, &head, &body), false),
+            ("unknown kid", header(json!({"alg": "RS256", "kid": "other"})), false),
+            ("kid is not a string", header(json!({"alg": "RS256", "kid": 1})), false),
+            ("signature altered", format!("{h}.{p}.{}", b(&sig)), false),
+            ("signature empty", format!("{h}.{p}."), false),
+            ("signature cut short", format!("{h}.{p}.{}", b(&sig[..255])), false),
+            ("signature padded with =", format!("{good}=="), false),
+            ("claims replaced under the signature", format!("{h}.{}.{s}", b(other.to_string().as_bytes())), false),
+            // Issuer and audience.
+            ("iss of someone else", with("iss", json!("https://evil.example")), false),
+            ("iss with a trailing slash", with("iss", json!("https://idp.example/")), false),
+            ("iss null", with("iss", Value::Null), false),
+            ("iss is a number", with("iss", json!(1)), false),
+            ("aud of someone else", with("aud", json!("other-client")), false),
+            ("aud list without client_id", with("aud", json!(["x", "y"])), false),
+            ("aud list empty", with("aud", json!([])), false),
+            ("aud list with a number", with("aud", json!(["forge-client", 1])), false),
+            ("aud null", with("aud", Value::Null), false),
+            ("iss repeated", text(&doubled("\"iss\":\"https://idp.example\"")), false),
+            // Dates.
+            ("expired beyond the skew", with("exp", json!(now - 90)), false),
+            ("exp negative", with("exp", json!(-1)), false),
+            ("exp zero", with("exp", json!(0)), false),
+            ("exp is a string", with("exp", json!((now + 3600).to_string())), false),
+            ("exp null", with("exp", Value::Null), false),
+            ("exp repeated", text(&doubled(&format!("\"exp\":{}", now + 9999))), false),
+            ("exp infinite", text(&body.replace(&(now + 3600).to_string(), "1e999")), false),
+            ("nbf in the future", with("nbf", json!(now + 3600)), false),
+            ("nbf is not a date", with("nbf", json!("soon")), false),
+            // Nonce and subject.
+            ("nonce of another login", with("nonce", json!("m")), false),
+            ("sub empty", with("sub", json!("")), false),
+            // Shape.
+            ("empty", String::new(), false),
+            ("two parts", format!("{h}.{p}"), false),
+            ("four parts", format!("{good}.{s}"), false),
+            ("claims are a list", text("[]"), false),
+            ("claims are not JSON", text("x"), false),
+            ("bytes after the claims", text(&format!("{body}x")), false),
+            ("header is not base64url", format!("+/.{p}.{s}"), false),
+        ]
+    }
+
+    /// Each trap is refused, and the accepted lines prove that the refusals are not blanket ones.
+    #[test]
+    fn id_token_traps_are_refused_one_by_one() {
+        let (cfg, jwks) = id_token_fixture();
+        let wrong: Vec<String> = trapped_tokens()
+            .into_iter()
+            .filter_map(|(name, token, accepted)| {
+                let got = validate_id_token(&cfg, "n", &token, &jwks);
+                (got.is_ok() != accepted).then(|| format!("{name}: {got:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The published key: a leading zero byte in `n` is tolerated, a degenerate or short key is refused,
+    /// and an elliptic-curve key under the right kid is not read as an RSA one.
+    #[test]
+    fn id_token_jwks_key_shapes() {
+        use base64::Engine as _;
+        let e64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let (cfg, _) = id_token_fixture();
+        let token = sign_rs256(&nominal_claims());
+        let n = e64.decode(GOOD_N).expect("n");
+        let jwk = |kty: &str, n: &[u8], e: &str| json!({"keys": [{"kty": kty, "kid": KID, "n": e64.encode(n), "e": e}]});
+        let ok = |jwks: &Value| validate_id_token(&cfg, "n", &token, jwks).is_ok();
+
+        assert!(ok(&jwk("RSA", &n, GOOD_E)), "witness");
+        assert!(ok(&jwk("RSA", &[&[0u8][..], &n].concat(), GOOD_E)), "leading zero byte");
+        assert!(!ok(&jwk("RSA", &n, "AQ")), "e = 1");
+        assert!(!ok(&jwk("RSA", &n, "")), "e empty");
+        assert!(!ok(&jwk("RSA", &[], GOOD_E)), "n empty");
+        assert!(!ok(&jwk("RSA", &[0u8; 256], GOOD_E)), "n zero");
+        assert!(!ok(&jwk("RSA", &n[..128], GOOD_E)), "1024-bit key");
+        assert!(!ok(&jwk("EC", &n, GOOD_E)), "another key type");
+        assert!(!ok(&json!({"keys": []})), "no key");
     }

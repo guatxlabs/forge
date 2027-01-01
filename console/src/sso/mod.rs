@@ -13,7 +13,7 @@
 //!                           server-side per pending-auth in `sso_pending`), 302 to the IdP.
 //!   GET /api/sso/callback → validate state (server-side, one-time), exchange code+code_verifier for
 //!                           tokens at the token endpoint, VALIDATE the ID token (RS256 signature via
-//!                           the IdP JWKS [jsonwebtoken], issuer, audience==client_id, exp, nonce), map
+//!                           the IdP JWKS [jwt.rs, ring], issuer, audience==client_id, exp, nonce), map
 //!                           the OIDC subject/email to a Forge user (match existing or auto-provision),
 //!                           issue the `forge_session` cookie, 302 to an ALLOWLISTED return target.
 //!   GET/POST /api/sso/config → admin-gated OIDC provider config (client_secret WRITE-ONLY, redacted).
@@ -36,6 +36,8 @@
 //! IdP's `https://` endpoint. Plaintext `http://` remains accepted ONLY for a governed on-prem IdP
 //! (internal target + the explicit `FORGE_ALLOW_INTERNAL_INTEGRATIONS` escape hatch). The ID token is
 //! still fully cryptographically validated (RS256 over JWKS) on top, independent of the transport.
+
+mod jwt;
 
 use crate::App;
 use axum::{
@@ -673,7 +675,7 @@ fn redacted_config(app: &App) -> Value {
 }
 
 // ============================================================================================
-// ID-TOKEN VALIDATION (pure, testable) — signature via JWKS [jsonwebtoken] + iss/aud/exp + nonce.
+// ID-TOKEN VALIDATION (pure, testable) — signature via JWKS [jwt.rs, ring] + iss/aud/exp + nonce.
 // ============================================================================================
 
 /// Validate the ID token against the IdP JWKS and the flow's expectations. Returns `(sub, email, groups)`
@@ -687,29 +689,14 @@ fn validate_id_token(
     token: &str,
     jwks: &Value,
 ) -> Result<(String, String, bool, Option<Vec<String>>), String> {
-    use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+    // RS256 only, whatever the token asks for: no `none`, no HMAC confusion with the public key.
+    let parsed = jwt::parse(token)?;
+    let (n, e) = select_jwk(jwks, parsed.kid.as_deref())?;
+    // `iss` must EXACTLY equal the configured issuer and `aud` contain client_id; both REQUIRED, like `exp`.
+    let now = u64::try_from(crate::now_epoch()).map_err(|_| "system clock before 1970".to_string())?;
+    let claims = Value::Object(parsed.verify(&n, &e, &cfg.issuer, &cfg.client_id, now)?);
 
-    // Header: enforce RS256 (asymmetric, JWKS). Reject `none`/HS* to prevent alg-confusion downgrades.
-    let header = decode_header(token).map_err(|e| format!("bad token header: {e}"))?;
-    if header.alg != Algorithm::RS256 {
-        return Err(format!("unsupported signing alg {:?} (RS256 required)", header.alg));
-    }
-    let (n, e) = select_jwk(jwks, header.kid.as_deref())?;
-    let key = DecodingKey::from_rsa_components(&n, &e).map_err(|e| format!("bad JWKS key: {e}"))?;
-
-    let mut val = Validation::new(Algorithm::RS256);
-    val.set_issuer(&[cfg.issuer.as_str()]); // token `iss` must EXACTLY equal the configured issuer
-    val.set_audience(&[cfg.client_id.as_str()]); // token `aud` must contain client_id
-    val.validate_exp = true; // reject expired tokens (jsonwebtoken enforces exp with default leeway)
-    // REQUIRED PRESENT, not only checked when present: OIDC Core 3.1.3.7 makes `iss`, `aud` and `exp`
-    // mandatory in an ID token. jsonwebtoken's default only requires `exp`; `set_issuer`/`set_audience`
-    // alone compare `iss`/`aud` WHEN THE TOKEN CARRIES THEM, so a signed token without either passed.
-    val.set_required_spec_claims(&["exp", "iss", "aud"]);
-
-    let data = decode::<Value>(token, &key, &val).map_err(|e| format!("token rejected: {e}"))?;
-    let claims = data.claims;
-
-    // NONCE binding (jsonwebtoken does not validate nonce) — must match the per-flow pending nonce.
+    // NONCE binding — must match the per-flow pending nonce.
     let nonce = claims.get("nonce").and_then(|v| v.as_str()).unwrap_or("");
     if nonce.is_empty() || !crate::ct_eq_str(nonce, expected_nonce) {
         return Err("nonce mismatch".to_string());
