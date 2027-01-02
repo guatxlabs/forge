@@ -35,6 +35,11 @@ Forge is configured at **two complementary levels**:
 | `FORGE_CONSOLE_SESSION_TTL` | Lifetime of a session (s). **This is the effective value** of the session TTL. | `3600` | `1800` |
 | `FORGE_CONSOLE_HOST` | Anti-DNS-rebinding `Host` allowlist (CSV) when exposed through a proxy. `localhost`/`127.0.0.1`/`::1` are always accepted. | *(empty)* | `console.exemple.test` |
 | `FORGE_CONSOLE_LEDGER_PUBKEY` | Ed25519 public key (hex 64) for console-side verification. **Public, not secret.** | *(empty)* | `a1b2…` |
+| `FORGE_FORCE_SECURE_COOKIE` | `1` treats the console as served over https even if the proxy does not say so (HSTS header). | *(empty)* | `1` |
+| `FORGE_COOKIE_INSECURE` | `1` removes the `Secure` flag from the session cookie. Only for plain http on loopback. | *(empty)* | `1` |
+| `FORGE_PG_POOL` | Postgres connections per instance (1 to 64), with the `store-postgres` feature. | `8` | `16` |
+| `FORGE_SLA_TICK_SECS` | Period (s) of the triage-SLA sweep. | `900` | `3600` |
+| `FORGE_UPGRADE_SNAPSHOT_KEEP` | Number of pre-upgrade snapshots kept. | `5` | `10` |
 
 ### 1.2 Console — authentication / RBAC secrets
 
@@ -51,6 +56,13 @@ through the [wizard](FIRST_DEPLOYMENT.md)).
 > **Individual attribution**: administration (`check_admin`) does **NOT accept** an env-hash
 > fallback — it requires a named **admin session** (created through the wizard or `forge useradd
 > <login> admin`). The env hashes are a **headless bootstrap** mechanism (viewer/operator).
+
+> **A secret can come from a file.** Add `_FILE` to the name and give a path
+> (`FORGE_CONSOLE_TOKEN_FILE=/run/secrets/token`): the secret of Docker or Kubernetes then never goes through the
+> environment. The direct variable wins if both are set. Accepted for `FORGE_CONSOLE_TOKEN`, `FORGE_DB_KEY`, `FORGE_FIELD_KEY`, `FORGE_BACKUP_PASSPHRASE`, `FORGE_COMPLIANCE_ARCHIVE_KEY`,
+> `FORGE_EXTRA_CA_PEM`, `FORGE_CLIENT_CERT_PEM`, `FORGE_CLIENT_KEY_PEM`, `FORGE_DETECTION_SOURCE`, `PLUME_TOKEN`,
+> `MSF_RPC_PASS`, `MSF_RPC_TOKEN`, `BURP_API_KEY`.
+> The two argon2id hashes above are read from the environment only.
 
 ### 1.3 Python engine — spawn & timeouts
 
@@ -71,6 +83,12 @@ through the [wizard](FIRST_DEPLOYMENT.md)).
 | `FORGE_LEDGER_KEY` | **[SECRET]** Ledger signing key material on the engine side. Empty = auto-generated local key (`<base>.ed25519`, `0600`). | *(empty)* | *(key material)* |
 | `FORGE_TOOLS_DIR` | Root of the **runtime tools volume** (`forge tools install\|update\|remove`): binaries go into `<dir>/bin`, receipts into `<dir>/state`. `<dir>/bin` must be on the `PATH` to be resolved (the image puts it there, ahead of the baked `/usr/local/bin`). **Nothing is created until an operator action has taken place** → empty = behaviour identical to the baseline. Cf. `docs/TOOLS_LIFECYCLE.md`. | `<data_dir>/tools` | `/data/tools` |
 | `FORGE_TOOLS_MANIFEST` | Path of the tools **manifest** (versions + SHA256 pins per architecture + URL templates). Empty = `tools.json` shipped in the package. An operator manifest remains subject to the **same** fail-closed validations (`https://` URL mandatory, 64-hex digest, `bin` without path separator): it moves the allowlist, it does not remove it. | *(shipped)* | `/etc/forge/tools.json` |
+| `FORGE_TECHNIQUE_SELECTION` | Technique selection when `--selection` is absent: JSON `{profile, techniques, categories}`. | *(empty)* | `{"profile":"bug_bounty"}` |
+| `FORGE_WORKFLOWS_FILE` | File of user workflows when `--workflows` is absent. | *(empty)* | `/etc/forge/workflows.json` |
+| `FORGE_INGEST_EVERY` | Number of actions between two intermediate sends to the console; `0` disables them. | `25` | `10` |
+| `FORGE_ALLOW_INFRA_TARGETS` | `1` lets the engine target edge infrastructure URLs, normally left aside. For an engagement dedicated to the edge. | *(empty)* | `1` |
+| `FORGE_CLEARANCE_TTL` | Lifetime (s) of a browser clearance obtained on a WAF challenge. | `1800` | `600` |
+| `FORGE_CROSSING_COOLDOWN` | Wait (s) after a failed challenge before trying again on the same host. | `900` | `300` |
 | `PYTHONPATH` / `PYTHONUNBUFFERED` | Resolution of the `forge` package / unbuffered logs (set by the image/systemd). | image | `/opt/forge` / `1` |
 
 > **Byte ceiling (not configurable).** The output of an engine spawn is collected in RAM: it is
@@ -78,6 +96,28 @@ through the [wizard](FIRST_DEPLOYMENT.md)).
 > Beyond that, the group is killed and the caller receives an explicit error (`502 plan_output_too_large` for the
 > dry-plan, `501` degradation for the deliverable) — **no partial output is returned as complete**.
 > This is not an operating setting but an anti-OOM dam: these values are constants of the binary.
+
+### 1.3bis Engine resources
+
+An empty variable leaves the value of the profile. Order: value of the run > variable > profile > default.
+The same knobs are offered in the UI when a run is launched (`GET /api/resource-profile` gives their bounds).
+
+| Variable | Meaning | `balanced` value |
+|---|---|---|
+| `FORGE_RESOURCE_PROFILE` | Resource profile: `low`, `balanced` or `full`. Sets all the values below at once. | `balanced` |
+| `FORGE_PARALLELISM` | Actions fired in parallel within a wave (1 to 64). | 4 |
+| `FORGE_MAX_CONCURRENT_PROCS` | External tools alive at the same time. | 6 |
+| `FORGE_ACTION_TIMEOUT_SECS` | Maximum time of one action (s). | 120 |
+| `FORGE_CRAWL_MAX_ENDPOINTS` | Pages kept by the surface discovery. | 25 |
+| `FORGE_CRAWL_MAX_PARAMS` | Parameters probed on each page. | 3 |
+| `FORGE_CRAWL_MAX_DEPTH` | Depth of the path variants tested. | 8 |
+| `FORGE_CONTENT_FANOUT_MAX` | Ceiling of targets × scanners started by a discovery. | 32 |
+| `FORGE_DISCOVERY_MAX_FANOUT` | Ceiling of discovered services and ports probed again. | 25 |
+| `FORGE_LLM_MAX_TOKENS` | AI assistance: maximum answer length. No effect unless enabled in the scope. | 512 |
+| `FORGE_LLM_NUM_CTX` | AI assistance: context window; `0` lets the model decide. | 0 |
+| `FORGE_LLM_ENRICH_MAX_ENDPOINTS` | AI assistance: endpoints enriched per wave; `0` = no call. | 3 |
+| `FORGE_TRIAGE_MAX_ITEMS` | Findings listed in the summary; none is deleted. | 10 |
+| `FORGE_TRIAGE_MAX_CLUSTERS` | Noise groups listed in the summary. | 20 |
 
 ### 1.4 Encryption at rest
 

@@ -35,6 +35,11 @@ Forge se configure à **deux niveaux complémentaires** :
 | `FORGE_CONSOLE_SESSION_TTL` | Durée de vie d'une session (s). **C'est la valeur effective** de la TTL de session. | `3600` | `1800` |
 | `FORGE_CONSOLE_HOST` | Allowlist `Host` anti-DNS-rebinding (CSV) si exposé via proxy. `localhost`/`127.0.0.1`/`::1` sont toujours acceptés. | *(vide)* | `console.exemple.test` |
 | `FORGE_CONSOLE_LEDGER_PUBKEY` | Clé publique Ed25519 (hex 64) pour la vérif côté console. **Publique, non secrète.** | *(vide)* | `a1b2…` |
+| `FORGE_FORCE_SECURE_COOKIE` | `1` considère la console comme servie en https même si le proxy ne le dit pas (en-tête HSTS). | *(vide)* | `1` |
+| `FORGE_COOKIE_INSECURE` | `1` retire l'attribut `Secure` du cookie de session. Seulement pour du http en loopback. | *(vide)* | `1` |
+| `FORGE_PG_POOL` | Connexions Postgres par instance (1 à 64), avec la feature `store-postgres`. | `8` | `16` |
+| `FORGE_SLA_TICK_SECS` | Période (s) du balayage du SLA de triage. | `900` | `3600` |
+| `FORGE_UPGRADE_SNAPSHOT_KEEP` | Nombre de copies d'avant mise à jour conservées. | `5` | `10` |
 
 ### 1.2 Console — secrets d'authentification / RBAC
 
@@ -51,6 +56,13 @@ via le [wizard](FIRST_DEPLOYMENT.fr.md)).
 > **Attribution individuelle** : l'administration (`check_admin`) **n'accepte PAS** de repli
 > env-hash — elle exige une **session admin** nommée (créée via le wizard ou `forge useradd
 > <login> admin`). Les hashes env sont un mécanisme d'**amorçage headless** (viewer/opérateur).
+
+> **Un secret peut venir d'un fichier.** Ajoutez `_FILE` au nom et donnez un chemin
+> (`FORGE_CONSOLE_TOKEN_FILE=/run/secrets/token`) : le secret Docker ou Kubernetes ne passe alors jamais par
+> l'environnement. La variable directe l'emporte si les deux sont posées. Accepté pour `FORGE_CONSOLE_TOKEN`, `FORGE_DB_KEY`, `FORGE_FIELD_KEY`, `FORGE_BACKUP_PASSPHRASE`, `FORGE_COMPLIANCE_ARCHIVE_KEY`,
+> `FORGE_EXTRA_CA_PEM`, `FORGE_CLIENT_CERT_PEM`, `FORGE_CLIENT_KEY_PEM`, `FORGE_DETECTION_SOURCE`, `PLUME_TOKEN`,
+> `MSF_RPC_PASS`, `MSF_RPC_TOKEN`, `BURP_API_KEY`.
+> Les deux hashs argon2id ci-dessus ne sont lus que dans l'environnement.
 
 ### 1.3 Moteur Python — spawn & timeouts
 
@@ -71,6 +83,12 @@ via le [wizard](FIRST_DEPLOYMENT.fr.md)).
 | `FORGE_LEDGER_KEY` | **[SECRET]** Matériel de clé de signature du ledger côté moteur. Vide = clé locale auto-générée (`<base>.ed25519`, `0600`). | *(vide)* | *(matériel de clé)* |
 | `FORGE_TOOLS_DIR` | Racine du **volume outils runtime** (`forge tools install\|update\|remove`) : les binaires vont dans `<dir>/bin`, les reçus dans `<dir>/state`. `<dir>/bin` doit être sur le `PATH` pour être résolu (l'image l'y met, devant le `/usr/local/bin` baké). **Rien n'est créé tant qu'aucune action opérateur n'a eu lieu** → vide = comportement identique à la baseline. Cf. `docs/TOOLS_LIFECYCLE.md`. | `<data_dir>/tools` | `/data/tools` |
 | `FORGE_TOOLS_MANIFEST` | Chemin du **manifeste** des outils (versions + pins SHA256 par architecture + gabarits d'URL). Vide = `tools.json` livré dans le package. Un manifeste opérateur reste soumis aux **mêmes** validations fail-closed (URL `https://` obligatoire, digest 64 hexa, `bin` sans séparateur de chemin) : il déplace l'allowlist, il ne la supprime pas. | *(livré)* | `/etc/forge/tools.json` |
+| `FORGE_TECHNIQUE_SELECTION` | Sélection de techniques quand `--selection` est absent : JSON `{profile, techniques, categories}`. | *(vide)* | `{"profile":"bug_bounty"}` |
+| `FORGE_WORKFLOWS_FILE` | Fichier de workflows utilisateur quand `--workflows` est absent. | *(vide)* | `/etc/forge/workflows.json` |
+| `FORGE_INGEST_EVERY` | Nombre d'actions entre deux envois intermédiaires à la console ; `0` les désactive. | `25` | `10` |
+| `FORGE_ALLOW_INFRA_TARGETS` | `1` laisse le moteur viser les URLs d'infrastructure d'edge, normalement écartées. Pour un engagement dédié à l'edge. | *(vide)* | `1` |
+| `FORGE_CLEARANCE_TTL` | Durée de vie (s) d'un passage obtenu par le navigateur sur un défi WAF. | `1800` | `600` |
+| `FORGE_CROSSING_COOLDOWN` | Attente (s) après un défi échoué avant de réessayer sur le même hôte. | `900` | `300` |
 | `PYTHONPATH` / `PYTHONUNBUFFERED` | Résolution du package `forge` / logs non bufferisés (fixés par l'image/systemd). | image | `/opt/forge` / `1` |
 
 > **Plafond d'octets (non configurable).** La sortie d'un spawn moteur est collectée en RAM : elle est
@@ -78,6 +96,28 @@ via le [wizard](FIRST_DEPLOYMENT.fr.md)).
 > Au-delà, le groupe est tué et l'appelant reçoit une erreur explicite (`502 plan_output_too_large` pour le
 > dry-plan, dégradation `501` pour le livrable) — **aucune sortie partielle n'est rendue comme complète**.
 > Ce n'est pas un réglage d'exploitation mais une digue anti-OOM : ces valeurs sont des constantes du binaire.
+
+### 1.3bis Ressources du moteur
+
+Une variable vide laisse la valeur du profil. Ordre : valeur du run > variable > profil > défaut.
+Les mêmes leviers sont proposés dans l'UI au lancement d'un run (`GET /api/resource-profile` donne leurs bornes).
+
+| Variable | Sens | Valeur `balanced` |
+|---|---|---|
+| `FORGE_RESOURCE_PROFILE` | Profil de ressources : `low`, `balanced` ou `full`. Règle d'un coup toutes les valeurs ci-dessous. | `balanced` |
+| `FORGE_PARALLELISM` | Actions tirées en parallèle dans une vague (1 à 64). | 4 |
+| `FORGE_MAX_CONCURRENT_PROCS` | Outils externes vivants en même temps. | 6 |
+| `FORGE_ACTION_TIMEOUT_SECS` | Durée maximale d'une action (s). | 120 |
+| `FORGE_CRAWL_MAX_ENDPOINTS` | Pages retenues par la découverte de surface. | 25 |
+| `FORGE_CRAWL_MAX_PARAMS` | Paramètres sondés sur chaque page. | 3 |
+| `FORGE_CRAWL_MAX_DEPTH` | Profondeur des variantes de chemin testées. | 8 |
+| `FORGE_CONTENT_FANOUT_MAX` | Plafond cibles × scanners déclenchés par une découverte. | 32 |
+| `FORGE_DISCOVERY_MAX_FANOUT` | Plafond des services découverts et des ports re-sondés. | 25 |
+| `FORGE_LLM_MAX_TOKENS` | Assistance IA : longueur de réponse maximale. Sans effet si elle n'est pas activée dans le scope. | 512 |
+| `FORGE_LLM_NUM_CTX` | Assistance IA : fenêtre de contexte ; `0` laisse le modèle décider. | 0 |
+| `FORGE_LLM_ENRICH_MAX_ENDPOINTS` | Assistance IA : points d'entrée enrichis par vague ; `0` = aucun appel. | 3 |
+| `FORGE_TRIAGE_MAX_ITEMS` | Findings listés dans la synthèse ; aucun n'est supprimé. | 10 |
+| `FORGE_TRIAGE_MAX_CLUSTERS` | Groupes de bruit listés dans la synthèse. | 20 |
 
 ### 1.4 Chiffrement au repos
 

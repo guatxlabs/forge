@@ -124,8 +124,8 @@ câblage minimal `mod tenancy;` dans `main.rs`) ; le cœur n'en dépend jamais.
     contre n'importe quel provider OIDC. `GET /api/sso/login` redirige vers l'endpoint `authorize` de l'IdP
     avec un **state + nonce + challenge PKCE `S256`** côté serveur (persisté par pending-auth) ; `GET
     /api/sso/callback` valide le state, échange le code (+ `code_verifier`) contre des tokens, et **valide
-    entièrement l'ID token** — **signature RS256 via la JWKS de l'IdP** (`jsonwebtoken` pur-Rust, backend `rust_crypto`, **pas
-    d'openssl**), **issuer**, **audience == `client_id`**, **exp**, et le **nonce**. En cas de succès, il mappe
+    entièrement l'ID token** — **signature RS256 via la JWKS de l'IdP** (vérifiée par `ring`, déjà utilisé pour le TLS, **pas
+    d'openssl** ; clés de moins de 2048 bits refusées), **issuer**, **audience == `client_id`**, **exp**, **nbf** s'il est présent, et le **nonce**. En cas de succès, il mappe
     le `sub`/`email` OIDC vers un utilisateur Forge (**appariement d'un existant** ou **auto-provisioning**
     avec un rôle par défaut configuré et un mot de passe local inutilisable) et émet **le même cookie
     `forge_session`** que le login local (HttpOnly / SameSite=Strict). La config du provider (`GET/POST

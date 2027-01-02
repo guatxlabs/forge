@@ -17,7 +17,7 @@ Ce dépôt — Forge (rouge, PUBLIC) : moteur Python (gate ROE, ledger, modules,
 Dépendances externes de la famille GUATX (repos séparés, PAS dans ce dépôt) :
   guatx-core      lib Rust — NEUTRE, PUBLIC : le ~70 % commun. v0 = moteur GXQL ; à étendre
                   (auth/host-guard, query-exec). RIEN d'offensif n'y descend. Consommée par la console
-                  en git-dep publique épinglée (github.com/guatxlabs/core, étiquette v0.2.7).
+                  en git-dep publique épinglée (github.com/guatxlabs/core, tag v0.2.7).
   plume           Plume (bleu, PUBLIC) : event/metric, détection, collecteurs, BAS. PEUT adopter core.
 ```
 **Frontière des repos** (décidée) : `core` **public neutre** + `plume` **public** (bleu) +

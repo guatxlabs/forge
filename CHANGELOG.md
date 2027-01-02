@@ -11,6 +11,25 @@ All notable changes to Forge are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security — fewer libraries, and the known flaws of a scanner
+
+- Ten driven tools move to their latest version. nuclei 3.3.7 had three published flaws (CVE-2026-41645,
+  CVE-2026-76804, CVE-2026-76805): it is now 3.12.0. Run `forge tools update <name>`, or rebuild the image.
+- The signature of an SSO token is checked by `ring`, already used for TLS, instead of `jsonwebtoken`: 42 crates
+  fewer. Two cases that used to pass are refused: a token whose `nbf` is in the future or unreadable, and a provider
+  key under 2048 bits. Check the size of your provider's key before updating.
+- All Rust dependencies are at their latest compatible version. `cargo audit` reports nothing, and its list of
+  ignored advisories is empty (it had two entries). The default build goes from 156 to 104 crates.
+
+### Fixed — S3 storage over https
+
+- With the `object-store` feature, the first `https://` request to an S3 server stopped with a panic. It works again.
+
+### Documentation
+
+- Every HTTP route, every module and every engine command is now described. Creating a dashboard or a panel was
+  described as open to the ingestion token: it requires an operator or admin session.
+
 ### Security — a search no longer reads anything but the search's own data
 
 - An `eval` expression could leave its place in the query and read another table. Any account, even a reader,

@@ -263,8 +263,41 @@ and the **run report**. `null` in these columns = run **predating** the counting
 is *unknown*, which is not the same assertion as "nothing was refused". A POST **without**
 `run_id` (ingest outside a run flow, e.g. direct CLI) has no `run_job` row in which to carry the
 counter: **the HTTP response is then the only place that states the loss** — the caller must read it.
-| `POST /api/dashboards` · `POST /api/dashboards/:id` · `DELETE /api/dashboards/:id` | CRUD of the dashboards. |
-| `POST /api/panels` · `POST /api/panels/:id` · `DELETE /api/panels/:id` | CRUD of the GXQL panels. |
+
+---
+
+## Workspace: engagements, findings, techniques
+
+| Method & route | Auth | Purpose |
+|---|---|---|
+| `GET /api/engagements` | viewer | List of engagements with counters (only the granted ones under multi-tenancy). |
+| `POST /api/engagements` | operator | Creates an isolated engagement with its own ledger. Body `{name, mode?, scope_json?}`. |
+| `POST /api/engagements/:id` | operator · admin | Edits or activates (operator); archives (`status:"archived"`) or deletes (`delete:true`) (admin). The last active engagement is protected (**409**). |
+| `GET /api/engagements/:id/report?format=html\|pdf\|docx\|csv\|json` | viewer | Aggregated client deliverable, described above. Ledger `console.report.generate`. |
+| `GET /api/findings/assignable` | viewer | Accounts that may own a finding of the active engagement. |
+| `GET /api/findings/events` | viewer | **SSE** stream: a finding was created or changed. |
+| `POST /api/findings/:id/assign` | operator | Sets or clears the owner. Body `{assignee}` (account id or `null`). |
+| `POST /api/findings/:id/triage` | operator | Triage transition. Body `{to}`, one of `new` · `triaging` · `confirmed` · `false_positive` · `duplicate` · `resolved` · `reopened`. Unknown state ⇒ **400**, forbidden transition ⇒ **409**. |
+| `POST /api/findings/bulk/status` · `/bulk/triage` · `/bulk/assign` | operator | Same changes on a batch. Body `{ids, status}`, `{ids, to}` or `{ids, assignee}`. An id of another engagement is skipped. |
+| `POST /api/findings/bulk/export` | viewer | Exports the selection. Body `{ids, format:"csv"\|"json"}`; list columns only, neither evidence nor PoC. |
+| `GET /api/finding-templates` | viewer | Reusable finding templates. |
+| `POST /api/finding-templates` · `POST /api/finding-templates/:id` | operator | Creates or edits a template. |
+| `POST /api/finding-templates/:id/apply` | operator | Creates a finding from the template in the active engagement. |
+| `DELETE /api/finding-templates/:id` | admin | Deletes the template; the findings already created stay. |
+| `GET /api/attack-matrix` | viewer | ATT&CK matrix (tactic × technique) of the active engagement: exercised, fired, not exercised. |
+| `GET /api/techniques` | viewer | Technique catalog and the current selection. |
+| `POST /api/techniques/selection` | operator | Selects profile, categories and techniques; enforced by the engine on every run. Ledger `console.techniques.selection.set`. |
+| `GET /api/workflows` | viewer | Built-in and user workflows. |
+| `POST /api/workflows` · `POST /api/workflows/:name` | operator | Creates, edits or deletes (`{"delete":true}`) a user workflow. A built-in name is reserved (**409**). A workflow grants no capability. |
+| `GET /api/resource-profile` | viewer | Resource knobs, their bounds and the engine's profiles. |
+| `POST /api/dashboards` · `POST`/`DELETE /api/dashboards/:id` | operator | CRUD of the dashboards. Needs a **session** (operator or admin): neither the ingestion token nor the operator header is enough. |
+| `POST /api/panels` · `POST`/`DELETE /api/panels/:id` | operator | CRUD of the GXQL panels, same rule. |
+| `GET /api/saved-views` | viewer | The caller's own saved views. |
+| `POST /api/saved-views` · `DELETE /api/saved-views/:id` | operator | Creates or deletes one of the caller's views. |
+| `GET /api/notifications` · `GET /api/notifications/events` | viewer | The caller's notifications, as a list or as an **SSE** stream. |
+| `POST /api/notifications/read` | viewer | Marks the caller's notifications as read. Body `{ids?}`, all of them if absent. |
+| `GET /api/presence` · `GET /api/presence/events` · `POST /api/presence/heartbeat` | viewer | Who is connected: list, **SSE** stream, and keep-alive. |
+| `GET /api/report/branding` | viewer | Branding of the reports (customer, logo, vendor, confidentiality). |
 
 ---
 
@@ -303,8 +336,35 @@ counter: **the HTTP response is then the only place that states the loss** — t
 | `POST /api/restore` | Body `{archive_b64, passphrase, apply?, confirm?}`. **By default**: validates + verifies + reports (no write). `apply:true` **requires** `confirm:true` ⇒ in-place swap (**restart required**). |
 | `GET /api/backup/policy` | **Redacted** backup policy (secrets `***REDACTED***`; `passphrase_env` = an ENV NAME, kept). |
 | `POST /api/backup/policy` | Saves the policy (schedule/retention/offsite). Any `passphrase` in plaintext is removed before persistence. Ledger. |
+| `GET /api/tools` · `POST /api/tools` · `DELETE /api/tools/:kind` | Declarative tools added from the UI: list, add, remove. A built-in module can never be removed. Ledger `console.tool.add` / `console.tool.remove`. |
+| `GET /api/network-policy` · `POST /api/network-policy` | Global switch for private, LAN and loopback targets. `{allow_private}`, **OFF by default**. It opens nothing alone: the engagement must opt in too, and the target must be in scope. |
+| `POST /api/report/branding` | Saves the branding, globally or for one engagement (`?engagement=`). |
+| `POST /api/console/exec` | Runs ONE command of a closed list (`status`, `ledger-verify`, `read-findings`, `read-roe`, `read-coverage`, `backup`, `upgrade`) and streams its output (**SSE**). Typed arguments, no shell. A real `upgrade` requires `confirm:true`. Ledger `console.exec`. |
+| `GET /api/console/ingest-token` | Reveals the ingestion token, including one generated at boot. |
 
 Backup/restore: [`BACKUP.md`](BACKUP.md). Detection source: [`DETECTION.md`](DETECTION.md).
+
+---
+
+## Advanced modules (flag-gated, OFF by default)
+
+Closed without their flag: **403** for the tenants, **404** for the others. Details: [Advanced modules](ADVANCED_MODULES.md).
+
+| Method & route | Auth | Purpose |
+|---|---|---|
+| `GET /api/tenancy` | viewer | Tenant context of the caller; `{"enabled":false}` when the flag is off. |
+| `GET`/`POST /api/tenants` · `POST /api/tenants/:id` | platform admin | List, create, rename, archive. The last active tenant is protected. |
+| `GET`/`POST /api/tenants/:id/grants` · `DELETE /api/tenants/:id/grants/:login` | platform admin | Access of the accounts to a tenant. |
+| `GET`/`POST /api/engagements/:id/grants` · `DELETE /api/engagements/:id/grants/:login` | platform admin | Access specific to one engagement; it wins over the tenant's. |
+| `GET /api/sso/login` · `GET /api/sso/callback` | public | OIDC sign-in. |
+| `GET`/`POST /api/sso/config` | admin | OIDC provider; the `client_secret` is write-only. |
+| `/scim/v2/Users` · `/scim/v2/Users/:id` · `/scim/v2/Groups` · `/scim/v2/Groups/:id` · `/scim/v2/ServiceProviderConfig` | SCIM token | SCIM 2.0 provisioning. |
+| `GET`/`POST /api/scim/config` | admin | State of SCIM and rotation of its token (shown only once). |
+| `GET`/`POST /api/rbac/group-map` · `DELETE /api/rbac/group-map/:group` | admin | Mapping from an IdP group to a role and a tenant access. |
+| `GET`/`POST /api/compliance/policy` | admin | Retention policy. |
+| `POST /api/compliance/legal-hold` | admin | Sets or lifts a legal hold, which always wins over retention. |
+| `POST /api/compliance/purge` | admin | Governed purge: archives (encrypted) before deleting. |
+| `GET /api/compliance/evidence?format=json\|html\|pdf` | admin | Evidence export. |
 
 ---
 

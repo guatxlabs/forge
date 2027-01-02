@@ -200,6 +200,26 @@ to overwrite without `--force`. Prints the public key.
 Lists the registered modules (`kind`, exploit, destructive, available). `--json` = full table
 (kind, cls, exploit, destructive, web_allowed, available, mitre, description). See [MODULES.md](MODULES.md).
 
+### `forge techniques [--selection <S>]`
+JSON catalog of the techniques, by category, with what a selection keeps. `--selection` takes `env:<variable>`, `@<path>` or a
+literal JSON `{profile, techniques, categories}`; otherwise `FORGE_TECHNIQUE_SELECTION`.
+
+### `forge workflows [--workflows <F>] [--resolve @scope.json]`
+JSON list of the workflows, built-in and user (`--workflows`, otherwise `FORGE_WORKFLOWS_FILE`). `--resolve` adds what the
+scope keeps and drops in each one. Nothing is fired.
+
+### `forge import --file <F> [--format <X>] [--scope <S>] [options]`
+Turns the output of a scanner already run into findings. Formats: `nmap`, `nuclei`, `burp`, `httpx`, `ffuf`, `hosts`,
+`generic-json`, `generic-csv`, or `auto` (default). Executes nothing.
+
+| Flag | Meaning |
+|---|---|
+| `--scope <S>` | Drops the findings out of scope. |
+| `--flag-out-of-scope` | Keeps them, neutralised (`skipped`), instead of dropping them. |
+| `--map <M>` | Columns of a generic file: `target=host,title=name,severity=risk,cwe=weakness`. |
+| `--console <URL>` · `--console-token <T>` · `--campaign <C>` | Also sends the findings to the console. |
+| `--json` | Output `{format, counts, findings}`. |
+
 ### `forge tools list [--json]`
 State of the external tools of the **manifest** [`forge/tools.json`](../forge/tools.json): target version,
 `PATH` resolution, provenance (`runtime` = persistent layer / `baseline` = binary baked into the image /

@@ -11,6 +11,26 @@ Tous les changements notables de Forge sont consignés ici. Le format s'appuie s
 
 ## [Unreleased]
 
+### Sécurité — moins de bibliothèques, et les failles connues d'un scanner
+
+- Dix outils pilotés passent à leur dernière version. nuclei 3.3.7 avait trois failles publiées (CVE-2026-41645,
+  CVE-2026-76804, CVE-2026-76805) : il est en 3.12.0. Lancez `forge tools update <name>`, ou reconstruisez l'image.
+- La signature d'un jeton SSO est vérifiée par `ring`, déjà utilisé pour le TLS, au lieu de `jsonwebtoken` : 42 crates
+  de moins. Deux cas qui passaient sont refusés : un jeton dont le `nbf` est futur ou illisible, et une clé de
+  fournisseur de moins de 2048 bits. Vérifiez la taille de clé de votre fournisseur avant de mettre à jour.
+- Toutes les dépendances Rust sont à leur dernière version compatible. `cargo audit` ne signale rien, et sa liste
+  d'avis ignorés est vide (elle en avait deux). Le build par défaut passe de 156 à 104 crates.
+
+### Corrigé — stockage S3 en https
+
+- Avec la feature `object-store`, la première requête `https://` vers un serveur S3 s'arrêtait sur un panic. Elle
+  fonctionne de nouveau.
+
+### Documentation
+
+- Chaque route HTTP, chaque module et chaque commande du moteur est maintenant décrit. Créer un dashboard ou un panel
+  était décrit comme ouvert au token d'ingestion : il faut une session operator ou admin.
+
 ### Sécurité — une recherche ne lit plus que les données de la recherche
 
 - Une expression `eval` pouvait sortir de sa place dans la requête et lire une autre table. Tout compte, même

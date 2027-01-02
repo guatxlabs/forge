@@ -20,7 +20,7 @@ Ce dépôt — Forge (rouge) :
 
 Dépendances externes de la famille GUATX (repos séparés, PAS dans ce dépôt) :
   guatx-core     lib Rust NEUTRE, publique — le ~70 % commun (moteur GXQL v0) ; consommée par la console
-                 en git-dep publique épinglée (github.com/guatxlabs/core, étiquette v0.2.7)
+                 en git-dep publique épinglée (github.com/guatxlabs/core, tag v0.2.7)
   plume          Plume (SOC bleu, public) — détection / BAS  [OPTIONNEL pour Forge]
 ```
 
