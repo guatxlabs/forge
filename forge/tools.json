@@ -27,14 +27,14 @@
       "group": "core",
       "enabled": true,
       "profiles": ["full"],
-      "version": "1.6.9",
+      "version": "1.13.1",
       "archive": "zip",
       "url": "https://github.com/projectdiscovery/httpx/releases/download/v{version}/httpx_{version}_linux_{arch}.zip",
       "member": "httpx",
       "bin": "httpx",
       "sha256": {
-        "amd64": "c8d36461b5d736e88c3f9104fed15f2112eb7263dbda35fd08aa5a771bddfb5f",
-        "arm64": "8cf124b4f62236ff3149b83a8bfc70203fcda3dfda6606013751b229b3e0aa95"
+        "amd64": "04c90929d8b20afec1ba859036beb86277cefa91e48adeff770137c9b37a9866",
+        "arm64": "b31b6dab655705187cd739423125726f569286dbe11f320483e3352fa1a54e91"
       },
       "description": "Sonde HTTP multi-cible (ProjectDiscovery) — module natif recon.httpx."
     },
@@ -43,14 +43,14 @@
       "group": "core",
       "enabled": true,
       "profiles": ["full"],
-      "version": "3.3.7",
+      "version": "3.12.0",
       "archive": "zip",
       "url": "https://github.com/projectdiscovery/nuclei/releases/download/v{version}/nuclei_{version}_linux_{arch}.zip",
       "member": "nuclei",
       "bin": "nuclei",
       "sha256": {
-        "amd64": "725ef892fcffd1b03ad4f0874942fc4b623c0419b6b6c6c91fe4a5a65671f77c",
-        "arm64": "a07744736613c73fa2c3aef63e176941e3de95fa76feb4870551a1c444ce7704"
+        "amd64": "c318e4758b7a7771db2bda1ecb196b9017ca6b2e23d9e54914280de97d8ea09c",
+        "arm64": "751b0ba64792a6a82589fa7d35bb6b05ce649be66d041270c39c09b3a36b24b5"
       },
       "description": "Scanner a templates (ProjectDiscovery) — module natif web.nuclei."
     },
@@ -59,14 +59,14 @@
       "group": "core",
       "enabled": true,
       "profiles": ["full"],
-      "version": "2.6.7",
+      "version": "2.17.0",
       "archive": "zip",
       "url": "https://github.com/projectdiscovery/subfinder/releases/download/v{version}/subfinder_{version}_linux_{arch}.zip",
       "member": "subfinder",
       "bin": "subfinder",
       "sha256": {
-        "amd64": "d988a481d3037c55e685afee023eb104a81a77dd2691fb902b59019a365f6103",
-        "arm64": "07b7fa2c2cfe6770df9cdfc0ab761a33bbaaf7146add51ea44e806953edc2d88"
+        "amd64": "a39c3e5c7a26ef3c430915c4d6cbf7716a00f26769a75e9405aba796142eba37",
+        "arm64": "24913d49dddc1d3a5e99a4a7580da5be980959b9415b96f52c4f7f4124392190"
       },
       "description": "Enumeration passive de sous-domaines (ProjectDiscovery) — recon.subfinder / origin.find."
     },
@@ -75,13 +75,13 @@
       "group": "extended",
       "enabled": true,
       "profiles": ["full"],
-      "version": "1.3.0",
+      "version": "1.3.1",
       "archive": "zip",
       "url": "https://github.com/projectdiscovery/dnsx/releases/download/v{version}/dnsx_{version}_linux_{arch}.zip",
       "member": "dnsx",
       "bin": "dnsx",
       "sha256": {
-        "amd64": "1415020474886151a4820c62b9e68a315cc062f7f111a2fd13fda99047a809a6"
+        "amd64": "438b964653056dd51dcfe614b1a16f8bced3cc48a1d27bc07cc6fdf2ef2a9533"
       },
       "description": "Resolveur DNS de masse (ProjectDiscovery) — recon.dnsx."
     },
@@ -90,13 +90,13 @@
       "group": "extended",
       "enabled": true,
       "profiles": ["full"],
-      "version": "2.6.1",
+      "version": "2.8.0",
       "archive": "zip",
       "url": "https://github.com/projectdiscovery/naabu/releases/download/v{version}/naabu_{version}_linux_{arch}.zip",
       "member": "naabu",
       "bin": "naabu",
       "sha256": {
-        "amd64": "018c4c9884dea971eda860435ede3021d1150732f34cfd245498c6726d8cab90"
+        "amd64": "6b93fd5d512fc571398cc1c3aae47afcd8573741a4cb9245ff6b30e88700b2e7"
       },
       "description": "Scanner de ports (ProjectDiscovery) — recon.naabu (decouverte de service chainable)."
     },
@@ -105,13 +105,13 @@
       "group": "extended",
       "enabled": true,
       "profiles": ["full"],
-      "version": "1.6.1",
+      "version": "1.9.0",
       "archive": "zip",
       "url": "https://github.com/projectdiscovery/katana/releases/download/v{version}/katana_{version}_linux_{arch}.zip",
       "member": "katana",
       "bin": "katana",
       "sha256": {
-        "amd64": "503754f1bd370c3ef287df6998e317baed2dd75bdd13ea64034f09b80ca393f3"
+        "amd64": "143281b738bfc745469447930529c085ac84122cf5c94ed25ed54542f1a8f59f"
       },
       "description": "Crawler web (ProjectDiscovery) — recon.katana (decouverte d'endpoints chainable)."
     },
@@ -120,13 +120,13 @@
       "group": "extended",
       "enabled": true,
       "profiles": ["full"],
-      "version": "5.1.1",
+      "version": "5.1.3",
       "archive": "tar.gz",
       "url": "https://github.com/owasp-amass/amass/releases/download/v{version}/amass_linux_{arch}.tar.gz",
       "member": "amass_linux_{arch}/amass",
       "bin": "amass",
       "sha256": {
-        "amd64": "5e22b5f0239e7eb79439d60d43d3cd20dca2478588bc2242e91ab0c4f8fa40dd"
+        "amd64": "4c12b725e4ce4981ece93a5e1566bd7391be1f349468856a79d31a43012ae201"
       },
       "description": "Enumeration de sous-domaines (OWASP amass) — recon.amass (reap du daemon fuite)."
     },
@@ -165,13 +165,13 @@
       "group": "extended",
       "enabled": true,
       "profiles": ["full"],
-      "version": "3.1.2",
+      "version": "3.4.1",
       "archive": "tar.gz",
       "url": "https://github.com/hahwul/dalfox/releases/download/v{version}/dalfox-v{version}-linux-{arch_uname}.tar.gz",
       "member": "dalfox-v{version}-linux-{arch_uname}/dalfox",
       "bin": "dalfox",
       "sha256": {
-        "amd64": "ef48d30c183cead88eb89da10bdc1a7fa58a484d175319096075b470f3652fd4"
+        "amd64": "25ac540eeb0977d90d73a931d22d440c8f9fb0202ee497654644c64e236da266"
       },
       "description": "Scanner XSS (dalfox) — xss.dalfox."
     },
@@ -180,13 +180,13 @@
       "group": "extended",
       "enabled": true,
       "profiles": ["full"],
-      "version": "2.13.1",
+      "version": "2.14.0",
       "archive": "tar.gz",
       "url": "https://github.com/epi052/feroxbuster/releases/download/v{version}/{arch_uname}-linux-feroxbuster.tar.gz",
       "member": "feroxbuster",
       "bin": "feroxbuster",
       "sha256": {
-        "amd64": "7985c00e6803b0f25d5e9139f7472279f3f4d891429627a5cedc629e53992d80"
+        "amd64": "3ab2cefdb03af090bcf11c4b82bd85a7e8a2b4439237ac06993568eade28ee96"
       },
       "description": "Decouverte de contenu recursive (feroxbuster) — recon.feroxbuster."
     },
@@ -195,13 +195,13 @@
       "group": "extended",
       "enabled": true,
       "profiles": ["full"],
-      "version": "2.2.1",
+      "version": "2.3.0",
       "archive": "tar.gz",
       "url": "https://github.com/ffuf/ffuf/releases/download/v{version}/ffuf_{version}_linux_{arch}.tar.gz",
       "member": "ffuf",
       "bin": "ffuf",
       "sha256": {
-        "amd64": "86307885810d3c36ba4a3e9ba5178c2d9027bba0dd7f4ea39e39e7c972b62396"
+        "amd64": "b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb"
       },
       "description": "Fuzzer web (ffuf) — module natif recon.content (wordlist locale, binaire requis)."
     }

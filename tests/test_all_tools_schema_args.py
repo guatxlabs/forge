@@ -93,7 +93,7 @@ class TestWrapperParamArgv(unittest.TestCase):
         self.assertEqual(argv[argv.index("-ct") + 1], "5m")
 
     def test_dalfox_param_worker(self):
-        # `--workers`, PAS `-w` : mesuré sur dalfox 3.1.2 (binaire épinglé de tools.json) ET 3.2.0
+        # `--workers`, PAS `-w` : mesuré sur dalfox 3.1.2, 3.4.1 (binaire épinglé de tools.json) et 3.2.0
         # (image hahwul/dalfox), `-w` n'existe plus. La cible passe par `--url` (positionnel refusé
         # en 3.x) — on le verrouille ici pour que le retour au positionnel casse le test.
         argv = build_argv(_spec("xss.dalfox"), "http://host.test/?q=1",

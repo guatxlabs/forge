@@ -602,8 +602,8 @@ CATALOG_SPECS = [
     #       ce qu'on voulait (« Silence all logs except POC output to STDOUT ») sans se coupler à une
     #       énumération de valeurs qui bouge d'une version à l'autre. Il reste ALLOWLISTÉ : un opérateur
     #       le passe en DEUX tokens (`--only-poc v,r`), forme que `check_extra_args` accepte.
-    #   VÉRIFIÉ SUR LES DEUX VERSIONS QUE FORGE PEUT LANCER — l'image (3.2.0) ET le binaire épinglé de
-    #   `tools.json` (3.1.2, cuit dans l'image `full`) : l'argv réparé rend rc=0 et une sortie
+    #   VÉRIFIÉ SUR LES VERSIONS QUE FORGE PEUT LANCER — l'image (3.2.0) ET le binaire épinglé de
+    #   `tools.json` (3.1.2, puis 3.4.1, cuit dans l'image `full`) : l'argv réparé rend rc=0 et une sortie
     #   `[POC][V][GET][inHTML] http://…` sur un paramètre reflété en loopback, que ce parseur capture.
     ToolSpec(
         kind="xss.dalfox", vuln_class="XSS", binary="dalfox",

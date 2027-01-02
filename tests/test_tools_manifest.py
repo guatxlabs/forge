@@ -42,24 +42,24 @@ EMITTER = ROOT / "forge" / "toolsmanifest.py"
 # Les 12 outils telecharges, avec leur URL amd64 EXACTE. Golden explicite : si un pin/gabarit change,
 # ce test le dit, avec le nom de l'outil. (C'etait, mot pour mot, ce que le Dockerfile codait en dur.)
 GOLDEN_AMD64 = {
-    "httpx": "https://github.com/projectdiscovery/httpx/releases/download/v1.6.9/httpx_1.6.9_linux_amd64.zip",
-    "nuclei": "https://github.com/projectdiscovery/nuclei/releases/download/v3.3.7/nuclei_3.3.7_linux_amd64.zip",
-    "subfinder": "https://github.com/projectdiscovery/subfinder/releases/download/v2.6.7/subfinder_2.6.7_linux_amd64.zip",
-    "dnsx": "https://github.com/projectdiscovery/dnsx/releases/download/v1.3.0/dnsx_1.3.0_linux_amd64.zip",
-    "naabu": "https://github.com/projectdiscovery/naabu/releases/download/v2.6.1/naabu_2.6.1_linux_amd64.zip",
-    "katana": "https://github.com/projectdiscovery/katana/releases/download/v1.6.1/katana_1.6.1_linux_amd64.zip",
-    "amass": "https://github.com/owasp-amass/amass/releases/download/v5.1.1/amass_linux_amd64.tar.gz",
+    "httpx": "https://github.com/projectdiscovery/httpx/releases/download/v1.13.1/httpx_1.13.1_linux_amd64.zip",
+    "nuclei": "https://github.com/projectdiscovery/nuclei/releases/download/v3.12.0/nuclei_3.12.0_linux_amd64.zip",
+    "subfinder": "https://github.com/projectdiscovery/subfinder/releases/download/v2.17.0/subfinder_2.17.0_linux_amd64.zip",
+    "dnsx": "https://github.com/projectdiscovery/dnsx/releases/download/v1.3.1/dnsx_1.3.1_linux_amd64.zip",
+    "naabu": "https://github.com/projectdiscovery/naabu/releases/download/v2.8.0/naabu_2.8.0_linux_amd64.zip",
+    "katana": "https://github.com/projectdiscovery/katana/releases/download/v1.9.0/katana_1.9.0_linux_amd64.zip",
+    "amass": "https://github.com/owasp-amass/amass/releases/download/v5.1.3/amass_linux_amd64.tar.gz",
     "gau": "https://github.com/lc/gau/releases/download/v2.2.4/gau_2.2.4_linux_amd64.tar.gz",
     "gospider": "https://github.com/jaeles-project/gospider/releases/download/v1.1.6/gospider_v1.1.6_linux_x86_64.zip",
-    "dalfox": "https://github.com/hahwul/dalfox/releases/download/v3.1.2/dalfox-v3.1.2-linux-x86_64.tar.gz",
-    "feroxbuster": "https://github.com/epi052/feroxbuster/releases/download/v2.13.1/x86_64-linux-feroxbuster.tar.gz",
-    "ffuf": "https://github.com/ffuf/ffuf/releases/download/v2.2.1/ffuf_2.2.1_linux_amd64.tar.gz",
+    "dalfox": "https://github.com/hahwul/dalfox/releases/download/v3.4.1/dalfox-v3.4.1-linux-x86_64.tar.gz",
+    "feroxbuster": "https://github.com/epi052/feroxbuster/releases/download/v2.14.0/x86_64-linux-feroxbuster.tar.gz",
+    "ffuf": "https://github.com/ffuf/ffuf/releases/download/v2.3.0/ffuf_2.3.0_linux_amd64.tar.gz",
 }
 # Membre d'archive + profondeur de strip attendus (l'ancien Dockerfile les codait un par un).
 GOLDEN_MEMBER_AMD64 = {
     "amass": ("amass_linux_amd64/amass", 1),
     "gospider": ("*/gospider", 1),
-    "dalfox": ("dalfox-v3.1.2-linux-x86_64/dalfox", 1),
+    "dalfox": ("dalfox-v3.4.1-linux-x86_64/dalfox", 1),
     "ffuf": ("ffuf", 0),
     "httpx": ("httpx", 0),
 }
@@ -406,7 +406,7 @@ class TestDockerfileInstallLoopExecutes(unittest.TestCase):
             parts = dict(tok.split("=", 1) for tok in line.split(" "))
             seen[parts["member"]] = parts["strip"]
         self.assertEqual(seen["amass_linux_amd64/amass"], "1")
-        self.assertEqual(seen["dalfox-v3.1.2-linux-x86_64/dalfox"], "1")
+        self.assertEqual(seen["dalfox-v3.4.1-linux-x86_64/dalfox"], "1")
         self.assertEqual(seen["ffuf"], "0")
         self.assertEqual(seen["gau"], "0")
         self.assertEqual(seen["feroxbuster"], "0")

@@ -25,12 +25,12 @@ architecture**.
   "group": "core",
   "enabled": true,
   "profiles": ["full"],
-  "version": "1.6.9",
+  "version": "1.13.1",
   "archive": "zip",
   "url": "https://github.com/projectdiscovery/httpx/releases/download/v{version}/httpx_{version}_linux_{arch}.zip",
   "member": "httpx",
   "bin": "httpx",
-  "sha256": { "amd64": "c8d3…fb5f", "arm64": "8cf1…aa95" }
+  "sha256": { "amd64": "04c9…9866", "arm64": "b31b…4e91" }
 }
 ```
 
@@ -159,9 +159,9 @@ and the actor:
 
 ```json
 {"kind": "tools.install", "detail": {
-  "name": "httpx", "version": "1.6.9", "arch": "amd64", "actor": "alice",
-  "sha256": "c8d36461…fb5f", "previous_version": "",
-  "url": "https://github.com/projectdiscovery/httpx/releases/download/v1.6.9/httpx_1.6.9_linux_amd64.zip"}}
+  "name": "httpx", "version": "1.13.1", "arch": "amd64", "actor": "alice",
+  "sha256": "04c90929…9866", "previous_version": "",
+  "url": "https://github.com/projectdiscovery/httpx/releases/download/v1.13.1/httpx_1.13.1_linux_amd64.zip"}}
 ```
 
 `forge ledger verify --ledger …` keeps validating the chain end to end.
