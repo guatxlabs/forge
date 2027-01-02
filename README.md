@@ -69,7 +69,7 @@ forge demo                                  # or: python3 -m forge.cli demo
 
 # full suite (stdlib, zero network): Python unittest + cargo test of the console
 make test                                   # = python3 -m unittest discover -s tests -t . + (cd console && cargo test)
-python3 -m unittest discover -s tests -t .  # Python only (2949 tests — MEASURED on 2026-11-24: `Ran 2949 tests` / `OK (skipped=5)`)
+python3 -m unittest discover -s tests -t .  # Python only (3301 tests — MEASURED on 2027-01-02: `Ran 3301 tests` / `OK (skipped=5)`)
 
 # check whether a target is in scope
 forge scope-check app.exemple.test --scope scope.json
@@ -213,9 +213,9 @@ no over-classification without evidence of exploitability). `forge doctor` shows
 
 Pre-1.0, **[AGPL-3.0-or-later](LICENSE)**, 100 % open source. **90 modules** (MEASURED count:
 `python3 -m forge.cli modules --json` → 90 entries, 14 `exploit`, 43 `bug_bounty_eligible`); suites
-green **offline** — **2949** Python tests (`Ran 2949 tests` / `OK (skipped=5)`, each skip naming the optional tool or corpus
-it lacks) and **571** Rust
-console tests (`cargo test`, default features), MEASURED on 2026-11-24.
+green **offline** — **3301** Python tests (`Ran 3301 tests` / `OK (skipped=5)`, each skip naming the optional tool or corpus
+it lacks) and **610** Rust
+console tests (`cargo test`, default features), MEASURED on 2027-01-02.
 
 What is **delivered**, **open** and **accepted** lives in **[`ROADMAP.md`](ROADMAP.md)**; the detailed
 module catalog in **[`docs/MODULES.md`](docs/MODULES.md)**. The source of truth for the counts is

@@ -9,10 +9,10 @@
 > Documentation: [`docs/README.md`](docs/README.md) — installation, deployment, CLI/API reference,
 > security model.
 >
-> **Measured**: **89 modules** (`python3 -m forge.cli modules --json` → 89 entries, 14 `exploit`,
-> 43 `bug_bounty_eligible`); suites green **offline** — **2949** Python tests
-> (`Ran 2949 tests` / `OK (skipped=5)`, each skip naming the optional tool or corpus it lacks) and **571** Rust console tests (`cargo test`, default features),
-> MEASURED on 2026-11-24.
+> **Measured**: **90 modules** (`python3 -m forge.cli modules --json` → 90 entries, 14 `exploit`,
+> 43 `bug_bounty_eligible`); suites green **offline** — **3301** Python tests
+> (`Ran 3301 tests` / `OK (skipped=5)`, each skip naming the optional tool or corpus it lacks) and **610** Rust console tests (`cargo test`, default features),
+> MEASURED on 2027-01-02.
 
 This page describes **what is delivered**, **what remains open** and **how to contribute**. The
 dated changes are in [`CHANGELOG.md`](CHANGELOG.md); the details of a fix are in the

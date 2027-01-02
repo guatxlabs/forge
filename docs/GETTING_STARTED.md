@@ -32,12 +32,12 @@ cd console && cargo build --release && cd ..
 
 # 3) full test suite (stdlib on the Python side + cargo on the console side, zero network)
 make test                  # = python3 -m unittest discover -s tests -t .  +  (cd console && cargo test)
-python3 -m unittest discover -s tests -t .   # Python only (2949 tests, MEASURED on 2026-11-24)
+python3 -m unittest discover -s tests -t .   # Python only (3301 tests, MEASURED on 2027-01-02)
 ```
 
 > **What you should see**: `pip install -e .` completes without error and `forge --version` answers
 > (version derived from the [`../VERSION`](../VERSION) file). `cargo build --release` produces
-> `console/target/release/forge`. `make test` ends on **`OK`** (2949 green Python tests + 571 Rust tests, MEASURED on 2026-11-24,
+> `console/target/release/forge`. `make test` ends on **`OK`** (3301 green Python tests + 610 Rust tests, MEASURED on 2027-01-02,
 > cargo test of the console). The footprint and the deployment matrix (Docker / k8s / host / venv)
 > are detailed in [`DEPLOYMENT.md`](DEPLOYMENT.md).
 

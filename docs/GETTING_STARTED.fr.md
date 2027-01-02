@@ -32,12 +32,12 @@ cd console && cargo build --release && cd ..
 
 # 3) suite de tests complète (stdlib côté Python + cargo côté console, zéro réseau)
 make test                  # = python3 -m unittest discover -s tests -t .  +  (cd console && cargo test)
-python3 -m unittest discover -s tests -t .   # Python seul (2949 tests, MESURÉ le 2026-11-24)
+python3 -m unittest discover -s tests -t .   # Python seul (3301 tests, MESURÉ le 2027-01-02)
 ```
 
 > **Ce que tu dois voir** : `pip install -e .` termine sans erreur et `forge --version` répond
 > (version dérivée du fichier [`../VERSION`](../VERSION)). `cargo build --release` produit
-> `console/target/release/forge`. `make test` finit sur **`OK`** (2949 tests Python verts + 571 tests Rust, MESURÉ le 2026-11-24,
+> `console/target/release/forge`. `make test` finit sur **`OK`** (3301 tests Python verts + 610 tests Rust, MESURÉ le 2027-01-02,
 > cargo test de la console). L'empreinte et la matrice de déploiement (Docker / k8s / host / venv)
 > sont détaillées dans [`DEPLOYMENT.md`](DEPLOYMENT.fr.md).
 
