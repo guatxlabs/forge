@@ -1,73 +1,37 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Mesure la conformité de LICENCE de la fermeture de dépendances RÉELLE — y compris le sous-arbre
-que `cargo-deny` ne voit pas.
+"""Mesure la conformité de LICENCE de la fermeture de dépendances RÉELLE, y compris les crates que
+`cargo-deny` ne lit pas.
 
-POURQUOI CETTE GARDE EXISTE (défaut réel, mesuré, pas supposé). `deny.toml` porte depuis le
-2026-08-03 une réserve : le sous-arbre de la feature `object-store` « n'apparaît PAS dans le graphe
-de cargo-deny, même avec --all-features », cause « non élucidée ». La cause est désormais élucidée,
-et la conséquence était pire que la réserve ne le laissait croire.
+POURQUOI CETTE GARDE EXISTE. `cargo-deny` (via `krates`) perd une dépendance OPTIONNELLE dont le nom
+de PAQUET diffère du nom de sa cible `[lib]`. `rust-s3` est ce cas (`[lib] name = "s3"`) : 51 crates
+échappaient à l'audit, et deux d'entre eux ne satisfaisaient pas la liste `allow` de `deny.toml` :
 
-LA CAUSE, ÉTABLIE PAR MUTATION (2026-08-07, cargo-deny 0.18.2, le binaire épinglé de la CI).
-`cargo-deny` (via `krates`) perd une dépendance OPTIONNELLE dont le nom de PAQUET diffère du nom de
-sa cible `[lib]`. `rust-s3` est exactement ce cas : paquet `rust-s3`, `[lib] name = "s3"`. Dans la
-sortie de `cargo metadata`, l'arête porte le nom de LIB (`"name": "s3"`) alors que la feature
-déclare le nom de PAQUET (`object-store = ["dep:rust-s3"]`) : l'arête n'est jamais appariée, la
-feature est tenue pour désactivée, et TOUT ce qui pend dessous disparaît. Quatre mesures, un seul
-facteur changé à chaque fois :
-
-    manifeste réel   (`rust-s3` optional, `dep:rust-s3`)   --all-features -> 239 crates, sous-arbre ABSENT
-    syntaxe implicite (`object-store = ["rust-s3"]`)       --all-features -> 239 crates, sous-arbre ABSENT
-    dép NON optionnelle                                    (sans drapeau) -> 250 crates, sous-arbre PRÉSENT
-    dép renommée `s3 = { package = "rust-s3" }`            --all-features -> 287 crates, sous-arbre PRÉSENT
-
-Ce n'est donc NI `--all-features` (le drapeau porte : 201 -> 239, les optionnelles de
-`store-postgres`/`encryption` entrent bien), NI la syntaxe `dep:`, NI les `targets` de `deny.toml`,
-NI une exclusion explicite. `cargo metadata --all-features` voit, lui, les 290 crates du
-`Cargo.lock` : l'écart naît dans `cargo-deny`, mais il est DÉCLENCHÉ par une propriété nommable du
-manifeste — et c'est pourquoi il est réparable (cf. « CE QUI RESTE À FAIRE » plus bas).
-
-CE QUI SE CACHAIT DEDANS — la réserve disait « leurs licences ne sont pas contrôlées », elle ne
-disait pas que le contrôle aurait ÉCHOUÉ. 51 crates échappent, et deux d'entre eux ne satisfont pas
-la liste `allow` de `deny.toml` telle qu'elle était écrite :
-
-    attohttpc  0.30.1   MPL-2.0     (le client HTTP de rust-s3)
+    attohttpc   0.30.1  MPL-2.0     (le client HTTP de rust-s3)
     tiny-keccak 2.0.2   CC0-1.0     (via aws-lc-rs)
 
-Vérifié en rendant le sous-arbre visible (dép renommée) puis en lançant le cargo-deny de la CI avec
-la `deny.toml` du dépôt : `licenses FAILED`, code 4, ces deux crates nommés. Autrement dit, le vert
-que la CI affichait n'était pas « conforme » : c'était « pas regardé ». Pire, `deny.toml` justifiait
-le RETRAIT de `MPL-2.0` de sa liste par « cargo-deny la signale non rencontrée, y compris toutes
-features activées » — une mesure prise À TRAVERS l'angle mort, sur une licence bel et bien présente.
+Le vert de la CI n'était donc pas « conforme », il était « pas regardé ». La cause est réparée dans
+`console/Cargo.toml` (dépendance déclarée sous le nom de sa lib, `s3 = { package = "rust-s3", … }`).
+Mesuré le 2027-01-02 avec cargo-deny 0.18.2 : il lit 240 crates sur les 246 du `Cargo.lock`. Les 6
+qui lui échappent encore ne sont lus que par cette garde.
 
-CE QUE CETTE GARDE FAIT. Elle refait le contrôle de licence sur la source que `cargo-deny` n'atteint
-pas : `cargo metadata --all-features --locked`, qui rend les 290 crates du `Cargo.lock`. Elle
-évalue l'expression SPDX de chaque crate contre la liste `allow` de `deny.toml` — LUE dans
-`deny.toml`, pas recopiée : une seule vérité de politique, deux moteurs pour l'appliquer. Elle
-n'est donc pas un doublon de `cargo-deny` : elle est ce qui couvre son angle mort, et elle le
-NOMME à chaque exécution au lieu de le laisser en note enfouie.
+CE QUE CETTE GARDE FAIT. Elle refait le contrôle de licence sur `cargo metadata --all-features
+--locked`, qui rend tout le `Cargo.lock`. Elle évalue l'expression SPDX de chaque crate contre la
+liste `allow` de `deny.toml`, LUE et pas recopiée : une seule vérité de politique, deux moteurs pour
+l'appliquer. Elle verrait aussi la prochaine dépendance à tomber dans le même piège.
 
 CE QU'ELLE N'EST PAS. Elle ne remplace pas `cargo-deny` : `bans` (versions multiples, jokers) et
 `sources` (provenance des registres/git) restent à lui. Elle ne dit rien des AVIS de sécurité —
 c'est `cargo audit`, qui lit `Cargo.lock` et voit donc, lui, le sous-arbre entier.
 
-ELLE PROUVE QU'ELLE MORD (`--self-test-red`). Un garde-fou incapable d'échouer est un décor. Le
-témoin positif est gratuit et il tombe pile dans l'angle mort : on rejoue le contrôle en RETIRANT
-de la liste les licences qui ne sont atteignables QUE sous `object-store` (`MPL-2.0`, `CC0-1.0`).
-La garde DOIT alors rougir, ET nommer des crates que `cargo-deny` ne voit pas — sans quoi elle
-n'aurait pas prouvé qu'elle atteint le sous-arbre. L'auto-test rend 0 quand elle a mordu, 1 sinon.
+ELLE PROUVE QU'ELLE MORD (`--self-test-red`). Un garde-fou incapable d'échouer est un décor. On
+rejoue le contrôle en RETIRANT de la liste les licences qui ne sont atteignables QUE sous
+`object-store` (`MPL-2.0`, `CC0-1.0`). La garde DOIT alors rougir et nommer les crates concernés.
+L'auto-test rend 0 quand elle a mordu, 1 sinon.
 
 FAIL-CLOSED. `cargo metadata` en échec, sortie implausible, `deny.toml` illisible ou liste `allow`
 vide, ou auto-test de l'évaluateur SPDX muet : code 2, jamais 0. Un contrôle qui n'a rien pu
 contrôler n'est pas vert, c'est une sonde cassée.
-
-CE QUI RESTE À FAIRE, ET QUI N'EST PAS DANS CE FICHIER. L'angle mort est réparable À LA SOURCE, en
-une ligne de `console/Cargo.toml` : déclarer la dépendance sous le nom de sa lib —
-`s3 = { package = "rust-s3", ... }` avec `object-store = ["dep:s3"]`. Mesuré : `cargo-deny` passe
-alors de 239 à 287 crates et voit `rust-s3`, `attohttpc` et `aws-lc-sys`. Ce changement touche le
-manifeste et le `Cargo.lock`, hors périmètre de la présente intervention : il est consigné dans
-`deny.toml` et `docs/DEPLOYMENT.md` §3quater.2. Tant qu'il n'est pas fait, CETTE garde est le seul
-contrôle qui lise les licences du sous-arbre `object-store`.
 
 Usage :
     python3 scripts/check_dep_licenses.py                       # le contrôle
@@ -98,7 +62,7 @@ except ModuleNotFoundError:  # Python < 3.11
     tomllib = None  # traité en fail-closed dans main()
 
 # ---------------------------------------------------------------------------------------------
-# Le graphe mesuré doit être PLAUSIBLE. Le `Cargo.lock` de ce dépôt épingle 290 crates ; une sortie
+# Le graphe mesuré doit être PLAUSIBLE. Le `Cargo.lock` de ce dépôt épingle 246 crates ; une sortie
 # beaucoup plus courte signifie que `cargo metadata` a rendu autre chose qu'un graphe résolu — on
 # refuse de conclure dessus plutôt que d'annoncer « 0 violation » sur du vide.
 # ---------------------------------------------------------------------------------------------
@@ -129,7 +93,7 @@ TEMOINS_SATISFAITS = (
     "(Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
 )
 TEMOINS_REFUSES = (
-    "MPL-2.0",                     # attohttpc — le crate que cargo-deny ne voit pas
+    "MPL-2.0",                     # attohttpc, sous `object-store`
     "CC0-1.0",                     # tiny-keccak — idem
     "GPL-2.0-only",
     "MIT-0",                       # NE doit PAS être satisfait par `MIT` : identifiant distinct
@@ -138,11 +102,10 @@ TEMOINS_REFUSES = (
     "BSD-2-Clause",
 )
 
-# Les licences qui, sur ce graphe, ne sont atteignables QUE par le sous-arbre invisible à
-# cargo-deny. `--self-test-red` les retire de la liste pour fabriquer le rouge : c'est le témoin
-# positif le plus honnête possible, puisqu'il exige que la garde nomme précisément ce que l'outil
-# officiel manque. Si ces licences disparaissent du graphe (rust-s3 réparé en amont, feature
-# retirée), l'auto-test rougit — et c'est voulu : la réserve documentée devrait alors être retirée.
+# Les licences qui, sur ce graphe, ne sont atteignables QUE sous la feature `object-store`.
+# `--self-test-red` les retire de la liste pour fabriquer le rouge. Si elles disparaissent du graphe
+# (rust-s3 remplacé, feature retirée), l'auto-test rougit, et c'est voulu : leur autorisation dans
+# deny.toml devrait alors être retirée.
 LICENCES_TEMOIN_ANGLE_MORT = ("MPL-2.0", "CC0-1.0")
 
 
@@ -292,7 +255,7 @@ def cargo_metadata(depot: Path) -> dict:
 
     `--all-features` est ce qui fait entrer les dépendances `optional` ; `--locked` est délibéré :
     la garde MESURE le lock, elle ne doit jamais le réécrire au passage. C'est cette source-là que
-    `cargo-deny` n'exploite pas entièrement — elle rend les 290 crates du `Cargo.lock`, sous-arbre
+    `cargo-deny` n'exploite pas entièrement — elle rend tout le `Cargo.lock`, sous-arbre
     `object-store` compris.
     """
     console = depot / "console"
@@ -447,7 +410,7 @@ def main() -> int:
         description=(
             "Contrôle de licence sur la fermeture de dépendances RÉELLE du crate console "
             "(cargo metadata --all-features), contre la liste `allow` de deny.toml. Couvre le "
-            "sous-arbre `object-store` que cargo-deny ne voit pas."
+            "sous-arbre `object-store`."
         ),
         epilog=(
             "Exemples :\n"
@@ -522,7 +485,7 @@ def main() -> int:
             "[dep-licenses] AUTO-TEST — on rejoue le contrôle en RETIRANT de la politique les "
             f"licences\n              atteignables uniquement sous `object-store` : "
             f"{', '.join(LICENCES_TEMOIN_ANGLE_MORT)}.\n"
-            "              La garde doit ROUGIR et NOMMER des crates que cargo-deny ne voit pas."
+            "              La garde doit ROUGIR et NOMMER les crates concernés."
         )
         if not retirees:
             _erreur(
@@ -540,7 +503,7 @@ def main() -> int:
                 "toutes deux à traiter par un humain :\n"
                 "    (a) l'évaluation est cassée -> la garde est un DÉCOR, la réparer ;\n"
                 "    (b) le sous-arbre `object-store` n'entre plus dans le graphe (feature retirée,\n"
-                "        rust-s3 remplacé) -> retirer la réserve de deny.toml et de "
+                "        rust-s3 remplacé) -> retirer ces licences de deny.toml et de "
                 "docs/DEPLOYMENT.md §3quater.2."
             )
             return 1
@@ -552,9 +515,8 @@ def main() -> int:
             for ligne in illisibles:
                 print(f"    - {ligne}")
         print(
-            "[dep-licenses] AUTO-TEST OK — ces crates sont PRÉCISÉMENT ceux du sous-arbre que\n"
-            "              cargo-deny ne voit pas : la garde atteint bien l'angle mort qu'elle "
-            "couvre."
+            "[dep-licenses] AUTO-TEST OK — ces crates n'existent que sous `object-store` : la garde\n"
+            "              lit bien le graphe complet."
         )
         return 0
 

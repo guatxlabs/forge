@@ -92,6 +92,9 @@ faux vert en question posée à l'humain.
 3. Documenté le périmètre réel de l'audit dans `docs/DEPLOYMENT.md` §3quater.2, y compris **ce qui
    n'est toujours pas couvert** (`bans` / `sources` sur ces crates).
 
+**Mise à jour, 2027-01-02.** Le renommage est en place et le `Cargo.lock` a maigri : 240 crates lus par `cargo-deny`, 246
+dans `cargo metadata`. Les chiffres ci-dessus sont ceux du jour de la découverte.
+
 ### Note annexe, même famille
 
 Un `--config` **relatif** est résolu depuis le dossier du manifeste et **retombe en silence** sur la

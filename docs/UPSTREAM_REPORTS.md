@@ -92,6 +92,9 @@ false green into a question put to the human.
 3. Documented the actual scope of the audit in `docs/DEPLOYMENT.md` §3quater.2, including **what
    is still not covered** (`bans` / `sources` on these crates).
 
+**Update, 2027-01-02.** The rename is in place and `Cargo.lock` has shrunk: 240 crates read by `cargo-deny`, 246 in
+`cargo metadata`. The figures above are those of the day of the discovery.
+
 ### Side note, same family
 
 A **relative** `--config` is resolved from the manifest's folder and **silently falls back** to the

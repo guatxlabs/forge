@@ -27,65 +27,22 @@
 # cargo-deny — qui, elle, refuse `AGPL-3.0-or-later` et sort 4. D'où le chemin ABSOLU
 # (`$GITHUB_WORKSPACE/deny.toml`) dans `.github/workflows/ci.yml`.
 #
-# `--all-features` N'EST PAS DÉCORATIF, c'est mesuré. Les dépendances des features opt-in sont
-# `optional` et n'entrent pas dans le graphe par défaut — REMESURÉ le 2026-08-07 :
-#   · sans le drapeau : 201 crates examinés ;
-#   · avec le drapeau : 239, soit 38 de plus (`postgres`, `tokio-postgres`, `bytes`,
-#     `openssl-sys` de SQLCipher…), tous réellement livrés aux déploiements Postgres/chiffrés.
-# CORRECTION DU MÊME COUP : ce commentaire portait « 185 crates sans le drapeau » et affirmait que
-# `CDLA-Permissive-2.0` (`webpki-roots`) « N'APPARAÎT QUE sous --all-features ». Les deux sont
-# devenus FAUX quand le seam TLS sortant a rendu `rustls`/`webpki-roots` NON optionnelles : mesuré
-# ce jour, `webpki-roots` est dans le graphe PAR DÉFAUT, et AUCUNE licence n'est aujourd'hui
-# exclusive au drapeau. Ce qui justifie `--all-features` n'est donc plus une licence de plus mais
-# 38 CRATES de plus — une chiffre à revérifier plutôt qu'à recopier.
+# `--all-features` N'EST PAS DÉCORATIF, c'est mesuré (2027-01-02, cargo-deny 0.18.2) : 124 crates
+# examinés sans le drapeau, 240 avec. Les dépendances des features opt-in (Postgres, SQLCipher, S3)
+# sont `optional` et n'entrent pas dans le graphe par défaut, alors qu'elles sont bien livrées aux
+# déploiements qui activent ces features.
 #
-# ═══════════════════════════════════════════════════════════════════════════════════════════════
-# EXCLUSION EXPLICITE — CE QUE CETTE ÉTAPE NE CONTRÔLE PAS : le sous-arbre `object-store`.
-# ═══════════════════════════════════════════════════════════════════════════════════════════════
-# Ce n'est plus une réserve « non élucidée » : la cause est ÉTABLIE (2026-08-07, cargo-deny
-# 0.18.2), et la conséquence était plus grave que la réserve ne le laissait croire.
+# CE QUE CETTE ÉTAPE NE LIT PAS : 6 crates sur les 246 du `Cargo.lock` (`cargo metadata
+# --all-features`). `scripts/check_dep_licenses.py` (job `security`) les lit, avec la liste `allow`
+# de CE fichier, et les nomme : une seule vérité de politique, deux moteurs pour l'appliquer. Leurs
+# `bans` et `sources` ne sont pas contrôlés.
 #
-# LA CAUSE. cargo-deny (via `krates`) perd une dépendance OPTIONNELLE dont le nom de PAQUET
-# diffère du nom de sa cible `[lib]`. `rust-s3` est exactement ce cas : paquet `rust-s3`,
-# `[lib] name = "s3"`. La feature déclare le PAQUET (`object-store = ["dep:rust-s3"]`) tandis que
-# l'arête résolue de `cargo metadata` porte le nom de la LIB (`"name": "s3"`) : l'appariement par
-# nom échoue, la feature est tenue pour désactivée, et tout le sous-arbre disparaît. Établi par
-# MUTATION, un seul facteur changé à chaque fois :
-#     manifeste réel (`optional`, `dep:rust-s3`)      --all-features -> 239 crates, ABSENT
-#     syntaxe implicite (`object-store = ["rust-s3"]`) --all-features -> 239 crates, ABSENT
-#     dépendance rendue NON optionnelle                (sans drapeau) -> 250 crates, PRÉSENT
-#     dépendance renommée `s3 = { package = "rust-s3" }` --all-features -> 287 crates, PRÉSENT
-# Ce n'est donc NI `--all-features` (qui porte : 201 -> 239), NI la syntaxe `dep:`, NI un
-# `targets` restreint (il n'y en a pas), NI une exclusion. `cargo metadata --all-features` voit,
-# lui, les 290 crates du `Cargo.lock`.
+# L'écart était de 51 crates : cargo-deny perd une dépendance OPTIONNELLE dont le nom de paquet
+# diffère du nom de sa `[lib]`, et `rust-s3` (`[lib] name = "s3"`) emportait tout le sous-arbre
+# `object-store`. Elle est déclarée sous le nom de sa lib dans `console/Cargo.toml`
+# (`s3 = { package = "rust-s3", … }`) : ne pas la renommer. Cf. docs/DEPLOYMENT.md §3quater.2.
 #
-# CE QUE ÇA CACHAIT — le vert de cette étape n'était pas « conforme », il était « pas regardé ».
-# 51 crates échappent, et DEUX ne satisfont pas la liste `allow` : `attohttpc 0.30.1` (MPL-2.0)
-# et `tiny-keccak 2.0.2` (CC0-1.0). Vérifié en rendant le sous-arbre visible (dépendance
-# renommée) puis en relançant CE fichier-ci : `licenses FAILED`, code 4, ces deux crates nommés.
-# Les deux sont désormais autorisés NOMMÉMENT ci-dessous, avec leur justification de
-# compatibilité AGPL.
-#
-# COMPENSATION — un contrôle qui, lui, atteint le sous-arbre :
-#
-#     python3 scripts/check_dep_licenses.py                 # câblé en CI, job `security`
-#     python3 scripts/check_dep_licenses.py --self-test-red # prouve qu'il MORD
-#
-# Il refait le contrôle de licence sur `cargo metadata --all-features --locked` (les 290 crates),
-# en LISANT la liste `allow` de CE fichier — une seule vérité de politique, deux moteurs pour
-# l'appliquer. Tant que la réparation à la source n'est pas faite, c'est le SEUL contrôle qui lise
-# les licences de ce sous-arbre. Les `bans` et `sources` de ce sous-arbre, eux, restent NON
-# contrôlés — c'est l'exclusion qui subsiste, et elle est écrite ici plutôt que sous-entendue.
-#
-# RÉPARATION À LA SOURCE, connue et mesurée, non appliquée ici : déclarer la dépendance sous le
-# nom de sa lib dans `console/Cargo.toml` — `s3 = { package = "rust-s3", … }` avec
-# `object-store = ["dep:s3"]`. cargo-deny passe alors de 239 à 287 crates. Le jour où ce sera
-# fait : retirer ce bloc, et `scripts/check_dep_licenses.py --self-test-red` rougira pour le
-# rappeler. Cf. docs/DEPLOYMENT.md §3quater.2.
-#
-# Les AVIS de sécurité de ce sous-arbre sont, eux, bien couverts : `cargo audit` lit `Cargo.lock`,
-# qui contient les 290 crates, `rust-s3` et `quick-xml` compris (c'est de là que viennent les
-# ignores quick-xml datés de `console/.cargo/audit.toml`).
+# Les AVIS de sécurité couvrent les 246 crates : `cargo audit` lit `Cargo.lock`.
 #
 # PÉRIMÈTRE : `licenses bans sources`, PAS `advisories`. Les avis sont déjà couverts par
 # `cargo audit --deny warnings` dans le même job, avec ses ignores justifiés et datés dans
@@ -128,12 +85,8 @@ unused-allowed-license = "warn"
 # retirer fait qu'une dépendance arrivant demain sous cette licence exige une décision explicite au
 # lieu de passer.
 #
-# CORRECTION DU 2026-08-07 — `MPL-2.0` et `CC0-1.0` avaient été retirées de cette liste au motif
-# que « cargo-deny les signale non rencontrées, y compris toutes features activées ». C'ÉTAIT UNE
-# MESURE PRISE À TRAVERS L'ANGLE MORT décrit en tête de fichier : les deux SONT rencontrées, dans
-# le sous-arbre `object-store` que cargo-deny ne descend pas. Elles sont réintroduites ci-dessous
-# NOMMÉMENT — pas pour faire taire un rouge, mais parce que le graphe les contient réellement et
-# que leur compatibilité avec l'AGPL a été vérifiée :
+# `MPL-2.0` et `CC0-1.0` sont autorisées NOMMÉMENT : le sous-arbre `object-store` les contient, et
+# leur compatibilité avec l'AGPL a été vérifiée :
 #   · `MPL-2.0` — `attohttpc 0.30.1`, le client HTTP de `rust-s3`. Copyleft PAR FICHIER, et
 #     GPL/AGPL-compatible PAR CONSTRUCTION : la MPL-2.0 §3.3 autorise la distribution d'un
 #     « Larger Work » sous une « Secondary License » (GPL/LGPL/AGPL), SAUF si le code porte la
@@ -143,23 +96,17 @@ unused-allowed-license = "warn"
 #     rester disponible — ce que l'AGPL impose déjà.
 #   · `CC0-1.0` — `tiny-keccak 2.0.2`, tiré par `aws-lc-rs`. Renonciation au domaine public :
 #     aucune obligation de réciprocité, donc rien qui puisse entrer en conflit avec l'AGPL.
-# CONSÉQUENCE ATTENDUE, ET VOULUE : `unused-allowed-license = "warn"` ci-dessus fait émettre à
-# cargo-deny deux `warning[license-not-encountered]` sur ces entrées (mesuré : « licenses ok »,
-# 0 erreur, 2 avertissements, 239 notes). Cet avertissement est FAUX — les deux licences sont
-# rencontrées — et c'est justement pour cela qu'on le garde : il est la signature visible de
-# l'angle mort dans la sortie de l'outil lui-même. Il disparaîtra le jour où le manifeste sera
-# réparé. `scripts/check_dep_licenses.py`, lui, les rencontre bel et bien.
 #
 # N'y figurent pas `BSD-1-Clause`, `BSL-1.0`, `Unlicense`, `MIT-0` et `LGPL-2.1` : les crates
 # concernés (`fiat-crypto`, `ryu`, `whoami`, `aho-corasick`, `memchr`, `byteorder`, `r-efi`,
 # `dunce`, `s2n-bignum` vendu dans `aws-lc-sys`) les offrent dans une expression `OR` que `MIT` ou
-# `Apache-2.0` satisfont déjà. Vérifié sur les 290 crates : le contrôle passe sans elles.
+# `Apache-2.0` satisfont déjà. Vérifié sur les 246 crates : le contrôle passe sans elles.
 allow = [
   "AGPL-3.0", "LGPL-3.0",
   "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib",
   "Unicode-3.0", "CDLA-Permissive-2.0",
-  # Atteignables UNIQUEMENT sous `object-store`, donc invisibles à cargo-deny (cf. en-tête).
+  # Atteignables UNIQUEMENT sous `object-store`.
   "MPL-2.0", "CC0-1.0",
   # Atteignables UNIQUEMENT sous `encryption` (relevé le 2026-11-24, rusqlite 0.42.0). Chaîne :
   # `encryption` → `rusqlite/bundled-sqlcipher` → `libsqlite3-sys` 0.40.0 → `sqlcipher-src`

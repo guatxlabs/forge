@@ -41,7 +41,7 @@ store-postgres = ["dep:postgres", "dep:tokio-postgres-rustls", "dep:bytes"]
 # déclarant `attohttpc` ici, et `aws-lc` disparaît alors. Mais, essayé avec attohttpc 0.30.1, elle compile
 # SANS TLS : toute requête `https://` échoue (« TLS is disabled »). À réessayer quand `rust-s3` acceptera
 # une version plus récente d'`attohttpc` ; d'ici là l'affirmation est PÉRIMÉTRÉE.
-# MESURÉ (2026-08-07) : 12 occurrences interdites sous `--features object-store`, 20 sous `--all-features`
+# MESURÉ (2027-01-02) : 12 occurrences interdites sous `--features object-store`, 20 sous `--all-features`
 # (l'unification de features propage alors `aws-lc-rs` à TOUTES les instances de `rustls`, y compris la
 # nôtre épinglée `["ring"]` — le provider UTILISÉ reste `ring`, cf. tls.rs, mais `aws-lc-sys` est lié).
 # Conséquence build : cmake + toolchain C requis. Rien de plus au runtime. Détail : docs/DEPLOYMENT.md

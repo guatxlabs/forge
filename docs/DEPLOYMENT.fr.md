@@ -319,8 +319,8 @@ artefact S3 configuré) est **inchangé**. L'implémentation **S3/MinIO** (`S3Bl
 ⚠️ **Cette feature est le SEUL périmètre où l'openssl-freedom du dépôt ne tient pas** — et c'était
 affirmé ici à tort. `rust-s3` est bien câblé en `sync-rustls-tls` (donc **ni** `native-tls`, **ni**
 `openssl`), mais la chaîne `attohttpc → rustls/DEFAULT` tire **`aws-lc-rs`/`aws-lc-sys`** : **12**
-occurrences interdites mesurées, contre **0** au build par défaut. La chaîne est **transitive** — pas
-réparable sans forker `rust-s3`/`attohttpc`. Conséquence pratique : construire avec `object-store`
+occurrences interdites mesurées, contre **0** au build par défaut. La chaîne est **transitive**,
+et la variante `-ring` d'`attohttpc 0.30.1` ne fait pas de TLS. Conséquence pratique : construire avec `object-store`
 exige une toolchain **C + cmake** au build (rien de plus au runtime). Détail, mesures et garde
 automatique : [§3quater.1](#perimetre-de-l-openssl-freedom).
 
@@ -909,7 +909,7 @@ le provider `aws-lc-rs`, qui tire une toolchain C/cmake. Ce qui suit dit exactem
 **L'invariant.** *La fermeture de dépendances du crate console ne contient aucune bibliothèque système de
 crypto/TLS : ni `openssl`, ni `native-tls`, ni `aws-lc`, ni `schannel`, ni `security-framework`.*
 
-**Il est PÉRIMÉTRÉ, et le périmètre fait partie de l'énoncé.** Mesuré le 2026-08-07 :
+**Il est PÉRIMÉTRÉ, et le périmètre fait partie de l'énoncé.** Mesuré le 2027-01-02 :
 
 | Périmètre de build | Occurrences interdites | L'invariant |
 |---|---|---|
@@ -919,8 +919,7 @@ crypto/TLS : ni `openssl`, ni `native-tls`, ni `aws-lc`, ni `schannel`, ni `secu
 | `--features object-store` | **12** | **FAUX** |
 | `--all-features` | **20** | **FAUX** |
 
-**Pourquoi ce n'est pas réparable ici** — c'est l'information utile, pas l'aveu. La chaîne est
-**transitive** et aucun maillon ne nous appartient :
+**Pourquoi ce n'est pas réparé.** La chaîne est **transitive** et aucun maillon ne nous appartient :
 
 ```
 object-store → rust-s3 (`sync-rustls-tls`) → attohttpc (`tls-rustls`) → `__rustls`
@@ -929,12 +928,11 @@ object-store → rust-s3 (`sync-rustls-tls`) → attohttpc (`tls-rustls`) → `_
 
 `attohttpc` déclare pourtant `rustls` en `default-features = false` — mais sa feature interne `__rustls`,
 **seule porte d'entrée** de `tls-rustls`, réactive explicitement `rustls/default`, dont le provider par
-défaut est `aws-lc-rs`. `attohttpc` expose bien une variante `-ring` (`tls-rustls-webpki-roots-ring`), mais
-`rust-s3/sync-rustls-tls` câble **en dur** `attohttpc/tls-rustls` : elle est **inatteignable** depuis notre
-manifeste, et l'ajouter en plus ne retirerait rien — **les features cargo sont ADDITIVES**. Il faudrait
-forker ou patcher `rust-s3`/`attohttpc`. Le choix assumé est donc de **corriger l'affirmation**, pas de
-pourchasser la dépendance : un invariant énoncé trop largement est un défaut de véracité plus grave que la
-dépendance elle-même.
+défaut est `aws-lc-rs`. `attohttpc` expose bien une variante `-ring` (`tls-rustls-webpki-roots-ring`), atteignable en
+prenant `rust-s3/sync` et en déclarant `attohttpc` nous-mêmes. Essayé avec `attohttpc 0.30.1` : `aws-lc` disparaît, mais
+le crate compile alors **sans TLS** et toute requête `https://` échoue (« TLS is disabled »). À réessayer quand `rust-s3`
+acceptera un `attohttpc` plus récent. D'ici là, le choix assumé est de **corriger l'affirmation** : un invariant énoncé
+trop largement est un défaut de véracité plus grave que la dépendance elle-même.
 
 **Ce que `object-store` déborde exactement.** Pas seulement son propre sous-arbre : l'**unification de
 features** de cargo propage `aws-lc-rs` à **toutes** les instances de `rustls` du graphe — y compris la
@@ -973,82 +971,45 @@ exactement le trou qu'il vient de boucher.
 
 <a id="perimetre-de-l-audit-de-licences"></a>
 
-### 3quater.2 Périmètre de l'audit de LICENCES — `cargo-deny` ne descend pas dans `object-store`
+### 3quater.2 Périmètre de l'audit de LICENCES — deux moteurs, une seule politique
 
-C'est **le même sous-arbre** qu'au §3quater.1, et ce n'est pas une coïncidence : `object-store` est la
-seule feature dont la fermeture n'est pas entièrement lue par l'outillage. Là il s'agissait de crypto ;
-ici il s'agit du **droit de redistribuer** — le dépôt est publié sous `AGPL-3.0-or-later` et le binaire
-embarque tout son graphe.
-
-**L'angle mort, en chiffres.** Mesuré le 2026-08-07 avec `cargo-deny 0.18.2`, le binaire épinglé de la CI :
+Le dépôt est publié sous `AGPL-3.0-or-later` et le binaire embarque tout son graphe de dépendances : les licences
+décident du **droit de redistribuer**. Mesuré le 2027-01-02 avec `cargo-deny 0.18.2`, le binaire épinglé de la CI :
 
 | Ce qui est lu | Crates examinés |
 |---|---|
-| `cargo-deny --all-features` (job `security`) | **239** |
-| `cargo metadata --all-features` / `Cargo.lock` | **290** |
-| **écart** | **51 crates, jamais lus par l'audit officiel** |
+| `cargo-deny --all-features` (job `security`) | **240** |
+| `cargo metadata --all-features` / `Cargo.lock` | **246** |
+| **écart** | **6 crates**, lus par `scripts/check_dep_licenses.py` seul |
 
-**La cause, établie par mutation — pas déduite.** `cargo-deny` (via `krates`) perd une dépendance
-**optionnelle** dont le nom de **paquet** diffère du nom de sa cible `[lib]`. `rust-s3` est exactement ce
-cas : paquet `rust-s3`, `[lib] name = "s3"`. La feature déclare le paquet
-(`object-store = ["dep:rust-s3"]`) alors que l'arête résolue de `cargo metadata` porte le nom de la lib
-(`"name": "s3"`) : l'appariement par nom échoue, la feature est tenue pour **désactivée**, et tout ce qui
-pend dessous disparaît. Un seul facteur changé à chaque mesure :
+**L'écart était de 51 crates, et le vert voulait dire « pas regardé ».** `cargo-deny` perd une dépendance
+**optionnelle** dont le nom de paquet diffère du nom de sa `[lib]`. `rust-s3` est ce cas (`[lib] name = "s3"`) : tout le
+sous-arbre `object-store` échappait à la lecture, dont deux crates que la politique n'autorisait pas. La dépendance est
+désormais déclarée sous le nom de sa lib (`s3 = { package = "rust-s3", … }`, `object-store = ["dep:s3"]`), et
+`cargo-deny` lit le sous-arbre. Détail des mesures : [UPSTREAM_REPORTS.md](UPSTREAM_REPORTS.fr.md).
 
-| Manifeste | Invocation | Crates vus | Sous-arbre |
-|---|---|---|---|
-| réel (`optional`, `dep:rust-s3`) | `--all-features` | 239 | **absent** |
-| syntaxe implicite (`object-store = ["rust-s3"]`) | `--all-features` | 239 | **absent** |
-| dépendance rendue **non** optionnelle | *(sans drapeau)* | 250 | **présent** |
-| dépendance renommée `s3 = { package = "rust-s3" }` | `--all-features` | 287 | **présent** |
+**Compatibilité AGPL du sous-arbre : vérifiée, et elle tient.** Aucune licence propriétaire, aucun copyleft
+inconciliable :
 
-Ce n'est donc **ni** `--all-features` (le drapeau porte : 201 → 239), **ni** la syntaxe `dep:`, **ni** un
-`targets` restreint dans `deny.toml` (il n'y en a pas), **ni** une exclusion explicite.
-
-**Ce que ça cachait — le vert n'était pas « conforme », il était « pas regardé ».** Deux des 51 crates ne
-satisfont pas la liste `allow` telle qu'elle était écrite : `attohttpc 0.30.1` (**MPL-2.0**) et
-`tiny-keccak 2.0.2` (**CC0-1.0**). Vérifié en rendant le sous-arbre visible puis en relançant le
-cargo-deny de la CI avec la `deny.toml` du dépôt : `licenses FAILED`, code 4, ces deux crates nommés. Pire,
-`deny.toml` **justifiait le retrait de `MPL-2.0`** de sa liste par « cargo-deny la signale non
-rencontrée » — une décision prise **à travers** l'angle mort.
-
-**Compatibilité AGPL du sous-arbre : vérifiée, et elle tient.** 51 crates, aucune licence propriétaire,
-aucun copyleft inconciliable :
-
-- **MIT / Apache-2.0 / ISC / BSD-2 / BSD-3 / MIT-0 / Unicode-3.0** (48 crates) — permissives, entrantes
-  vers l'AGPLv3 sans réserve (Apache-2.0 est compatible GPLv3/AGPLv3, pas GPLv2 — sans objet ici).
-- **MPL-2.0** — `attohttpc` seul. Copyleft **par fichier**, GPL/AGPL-compatible **par construction** : la
-  §3.3 autorise le « Larger Work » sous une *Secondary License* (GPL/LGPL/AGPL) **sauf** notice
-  « Incompatible With Secondary Licenses » (Exhibit B). **Vérifié : aucun fichier source d'`attohttpc` ne
-  porte cette notice.** Obligation qui subsiste : les fichiers MPL restent sous MPL, source disponible —
-  ce que l'AGPL impose déjà.
+- **MPL-2.0** — `attohttpc` seul. Copyleft **par fichier**, compatible avec la GPL/AGPL (§3.3), sauf si un fichier porte
+  la notice « Incompatible With Secondary Licenses ». Aucun fichier source d'`attohttpc` ne la porte.
 - **CC0-1.0** — `tiny-keccak` seul. Renonciation au domaine public, aucune réciprocité.
-- **`aws-lc-sys 0.43.0`** mérite son propre regard : ~69 Mo de **C vendu** (BoringSSL, lui-même fork
-  d'OpenSSL) sous une expression à sept conjonctions,
-  `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)`.
-  Les deux pièges attendus sont **absents**, vérifiés dans l'arbre vendu et non sur la foi du champ SPDX :
-  · le code dérivé d'OpenSSL/SSLeay est **relicencié Apache-2.0** par AWS — **zéro** occurrence de la
-  clause publicitaire « All advertising materials… » (celle qui rend l'ancienne licence OpenSSL
-  incompatible GPL) dans les 69 Mo ; · `third_party/jitterentropy` est double BSD-3-Clause **ou** GPLv2,
-  et le `LICENSE` **élit expressément la BSD-3-Clause et NON la GPLv2** — c'est la seule mention de GPL de
-  tout le crate (9 fichiers, tous des en-têtes de cette bibliothèque).
+- **`aws-lc-sys`** — **C vendu** (BoringSSL, lui-même fork d'OpenSSL). Le code dérivé d'OpenSSL est relicencié
+  Apache-2.0, sans l'ancienne clause publicitaire ; `third_party/jitterentropy` élit expressément la BSD-3-Clause, pas la
+  GPLv2. Vérifié dans les sources de la version 0.43.0 ; l'expression de licence est la même dans la 0.48.0 verrouillée.
+- Tout le reste est permissif (MIT, Apache-2.0, ISC, BSD, Unicode-3.0).
 
-**Verdict : aucune incompatibilité avec `AGPL-3.0-or-later`.** `MPL-2.0` et `CC0-1.0` sont désormais
-autorisées **nommément** dans `deny.toml`, avec leur justification.
+Ce qui couvre quoi :
 
-**La compensation, parce que l'exclusion subsiste.** `cargo-deny` reste aveugle tant que le manifeste
-n'est pas réparé : ses contrôles `bans` et `sources` ne couvrent **pas** ces 51 crates. Ce qui est
-couvert, et par quoi :
-
-| Axe | Sur les 239 | Sur les 51 de `object-store` |
+| Axe | Outil | Sur les 6 crates de l'écart |
 |---|---|---|
-| **Avis de sécurité** | `cargo audit` (lit `Cargo.lock`) | ✅ **oui** — les 290 crates |
-| **Licences** | `cargo deny check licenses` | ✅ **oui** — `scripts/check_dep_licenses.py` |
-| **Bans / versions multiples** | `cargo deny check bans` | ❌ **non** — exclusion assumée |
-| **Provenance (registre/git)** | `cargo deny check sources` | ❌ **non** — exclusion assumée |
+| **Avis de sécurité** | `cargo audit` (lit `Cargo.lock`) | ✅ oui |
+| **Licences** | `cargo deny check licenses` + `scripts/check_dep_licenses.py` | ✅ oui, par le script |
+| **Bans / versions multiples** | `cargo deny check bans` | ❌ non |
+| **Provenance (registre/git)** | `cargo deny check sources` | ❌ non |
 
 ```sh
-# depuis la racine — refait le contrôle de licence sur les 290 crates, avec la liste `allow`
+# depuis la racine — contrôle de licence sur les 246 crates, avec la liste `allow`
 # LUE dans deny.toml (une seule vérité de politique, deux moteurs pour l'appliquer)
 python3 scripts/check_dep_licenses.py
 
@@ -1058,19 +1019,6 @@ python3 scripts/check_dep_licenses.py --self-test-red
 # le différentiel EXACT, si le binaire cargo-deny est là (la CI le lui passe)
 python3 scripts/check_dep_licenses.py --cargo-deny /tmp/cargo-deny
 ```
-
-**La réparation à la source, connue et mesurée, volontairement non appliquée ici.** Une ligne de
-`console/Cargo.toml` suffit — déclarer la dépendance sous le nom de sa lib :
-
-```toml
-s3 = { package = "rust-s3", version = "0.37", optional = true, default-features = false, features = ["sync-rustls-tls"] }
-# et : object-store = ["dep:s3"]
-```
-
-Mesuré : `cargo-deny` passe de 239 à **287** crates et voit `rust-s3`, `attohttpc` et `aws-lc-sys`. Elle
-touche le manifeste et le `Cargo.lock` — donc un rebuild et une revue à part entière. Le jour où elle sera
-faite : retirer ce paragraphe **et** l'exclusion de `deny.toml` ; `check_dep_licenses.py --self-test-red`
-rougira de lui-même pour le rappeler.
 
 ---
 
@@ -1141,10 +1089,10 @@ pour que vous puissiez le refaire) :
 
 | Langage | Périmètre | LOC | Commande |
 |---|---|---|---|
-| Python | moteur, stdlib pur, `deps=[]` | **23 876** | `find forge -name '*.py' -not -path '*__pycache__*' \| xargs wc -l` |
-| Rust | console (tests inclus) | **51 749** | `find console/src -name '*.rs' \| xargs wc -l` |
-| Rust | guatx-core | **9 280** | `find src -name '*.rs' \| xargs wc -l` (dans le dépôt `core`) |
-| JS / HTML / CSS | UI | **10 471** | `find console/web -type f \( -name '*.js' -o -name '*.html' -o -name '*.css' \) \| xargs wc -l` |
+| Python | moteur, stdlib pur, `deps=[]` | **42 743** | `find forge -name '*.py' -not -path '*__pycache__*' \| xargs wc -l` |
+| Rust | console (tests inclus) | **60 882** | `find console/src -name '*.rs' \| xargs wc -l` |
+| Rust | guatx-core | **10 827** | `find src -name '*.rs' \| xargs wc -l` (dans le dépôt `core`) |
+| JS / HTML / CSS | UI | **11 030** | `find console/web -type f \( -name '*.js' -o -name '*.html' -o -name '*.css' \) \| xargs wc -l` |
 
 > Les chiffres précédemment publiés ici (~5 256 / ~4 006 / ~1 032 / ~3 513) dataient d'un arbre bien
 > antérieur et sous-estimaient le code d'un facteur 2,5 à 12. Ils sont remplacés par la mesure ci-dessus.

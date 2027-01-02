@@ -4,7 +4,7 @@
 
 POURQUOI CETTE GARDE EXISTE (défaut réel, mesuré, pas supposé). Le dépôt affirmait partout une
 « openssl-freedom » NON PÉRIMÉTRÉE — le binaire console n'embarque ni `openssl`, ni `native-tls`,
-ni `aws-lc`, ni `schannel`, ni `security-framework`. Mesure du 2026-08-07 avec la commande de
+ni `aws-lc`, ni `schannel`, ni `security-framework`. Mesure, refaite le 2027-01-02, avec la commande de
 contrôle publiée dans `docs/DEPLOYMENT.md` :
 
     (défaut)                    ->  0   l'affirmation tient
@@ -12,7 +12,7 @@ contrôle publiée dans `docs/DEPLOYMENT.md` :
     --features object-store     -> 12   l'affirmation est FAUSSE
     --all-features              -> 20   l'affirmation est FAUSSE
 
-La chaîne est TRANSITIVE et n'est pas réparable dans ce dépôt sans fork ni patch :
+La chaîne est TRANSITIVE :
 
     object-store -> rust-s3 (`sync-rustls-tls`) -> attohttpc (`tls-rustls`) -> `__rustls`
                  -> rustls/DEFAULT -> aws-lc-rs -> aws-lc-sys
@@ -20,9 +20,8 @@ La chaîne est TRANSITIVE et n'est pas réparable dans ce dépôt sans fork ni p
 `attohttpc` déclare pourtant `rustls` en `default-features = false` — mais sa feature interne
 `__rustls`, seule porte d'entrée de `tls-rustls`, réactive explicitement `rustls/default`, dont le
 provider par défaut est `aws-lc-rs`. `attohttpc` expose bien une variante `-ring`
-(`tls-rustls-webpki-roots-ring`), mais `rust-s3/sync-rustls-tls` câble en dur `attohttpc/tls-rustls` :
-on ne peut pas l'atteindre, et l'ajouter en plus ne retirerait rien (les features cargo sont
-ADDITIVES). Pire, l'unification de features propage ensuite `aws-lc-rs` à TOUTES les instances de
+(`tls-rustls-webpki-roots-ring`), mais, essayée avec attohttpc 0.30.1, elle compile SANS TLS : toute
+requête `https://` échoue. Pire, l'unification de features propage ensuite `aws-lc-rs` à TOUTES les instances de
 `rustls` du graphe — y compris la nôtre, épinglée `default-features = false, features = ["ring"]`
 (le code appelle toujours `rustls::crypto::ring::default_provider()` EXPLICITEMENT, mais
 `aws-lc-sys` est bel et bien compilé et lié).
